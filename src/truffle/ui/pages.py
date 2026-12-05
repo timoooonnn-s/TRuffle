@@ -59,7 +59,8 @@ def help_sections(cfg, ncols, switches):
         ("item", "SSH column", "ok = TRuffle saw you logged in; stopped while connecting = failed"),
         ("section", "tmux (%s)" % ("on" if cfg.tmux else "off: tmux = yes in truffle.conf")),
         ("item", "%s  ^T  ^K" % back_key(), "back here, back into tmux, close the sessions"),
-        ("item", "^G l", "session log on/off, also for running panes"),
+        ("item", "Ctrl-b [", "scroll back / copy in a pane - tmux keeps that history, not PuTTY"),
+        ("item", "^G l  ^G s", "session log on/off (panes too); the panes' scrollback to files"),
         ("section", "Terminal servers (%s)" % (", ".join(cfg.console_hosts) or "off")),
         ("item", "Enter (ssh)", "asks the lines (12 = port %d; several: 3 7 12 = one tmux pane each)"
                                 % (cfg.console_port_base + 12)),

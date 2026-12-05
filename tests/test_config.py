@@ -110,6 +110,31 @@ class TestSshCommand(TempDir):
             self.cfg('ssh_command = "ct ssh')                           # an unclosed quote is an error
 
 
+class TestTmuxPanes(TempDir):
+    """The two options that decide what a pane keeps and who owns the mouse."""
+
+    def test_the_mouse_has_three_values_so_no_can_mean_off(self):
+        # The user's own ~/.tmux.conf may say `set -g mouse on`, and TRuffle's sessions
+        # inherit it: a yes/no option could not express "off", only "do not turn it on".
+        self.assertEqual(config.load_config(args()).tmux_mouse, "keep")
+        for body, want in (("tmux_mouse = yes\n", "yes"), ("tmux_mouse = on\n", "yes"),
+                           ("tmux_mouse = no\n", "no"), ("tmux_mouse = off\n", "no"),
+                           ("tmux_mouse = keep\n", "keep"), ("", "keep")):
+            cfg = config.load_config(args(config=self.write("m.conf", "[truffle]\n" + body)))
+            self.assertEqual(cfg.tmux_mouse, want, body)
+        with self.assertRaises(config.ConfigError):
+            config.load_config(args(config=self.write("m.conf", "[truffle]\ntmux_mouse = maybe\n")))
+
+    def test_the_scrollback_each_pane_keeps(self):
+        self.assertEqual(config.load_config(args()).tmux_history, 20000)
+        cfg = config.load_config(args(config=self.write("h.conf", "[truffle]\ntmux_history = 0\n")))
+        self.assertEqual(cfg.tmux_history, 0)          # 0 = leave tmux's own setting alone
+        for bad in ("lots", "-1", "999999"):
+            with self.assertRaises(config.ConfigError, msg=bad):
+                config.load_config(args(config=self.write("h.conf",
+                                                          "[truffle]\ntmux_history = %s\n" % bad)))
+
+
 class TestCharset(TempDir):
     def test_setting_and_flag(self):
         self.assertEqual(config.resolve_charset("ascii"), "ascii")

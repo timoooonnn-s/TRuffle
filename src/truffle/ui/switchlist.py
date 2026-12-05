@@ -48,6 +48,11 @@ class SwitchList(object):
             self.load_error = str(e)
             self.columns, self.picked = [("Name", "Name"), ("IP", "IP")], {"name": "Name", "host": "IP"}
             self.fields = Fields(["Name", "IP"], self.columns)
+            # The export reads `headers`, and a saved device's values are keyed by
+            # `picked`: both have to be the fallback, or Ctrl-E writes a CSV with the
+            # result columns and nothing else - no name, no address (the headers of an
+            # earlier good load name columns these devices do not have).
+            self.headers = [h for h, _ in self.columns]
             self.loaded = []
         else:
             self.load_error = None
@@ -128,6 +133,12 @@ class SwitchList(object):
         return [self.results.states[kind] for kind in KINDS]
 
     def apply_sort(self, keep=None):
+        # A reload can leave fewer columns than the sort was set on - another export, or
+        # the list gone and only your own devices left (D55).  The column the sort named
+        # does not exist any more, so the sort goes, exactly as ESC clears it.  Sorting
+        # by a status column (F6 / F7) and reloading then crashed TRuffle.
+        if self.sort_col is not None and self.sort_col >= self.ncols():
+            self.sort_col, self.sort_desc = None, False
         self.devices = sort_devices(self.loaded, self.sort_col, self.sort_desc, self.column_states())
         self.refilter(keep)
 

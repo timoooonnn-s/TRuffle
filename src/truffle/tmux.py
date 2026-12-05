@@ -9,7 +9,7 @@ import sys
 import time
 
 from . import LAUNCHER
-from .logs import log_header, session_log_path
+from .logs import log_header, open_log_file, session_log_path
 from .terminal import terminal_size
 
 MAX_PANES = 9
@@ -20,13 +20,26 @@ PANE_ENV = ("HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMUX_TMPDIR
             "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
 
 
-def tmux_run(*args):
-    """Run a tmux command.  Returns its stripped output; raises RuntimeError on failure."""
+def tmux_run(*args, strip=True):
+    """Run a tmux command.  Returns its stripped output; raises RuntimeError on failure.
+    strip=False keeps the output exactly as tmux wrote it - for a pane's scrollback,
+    where the indentation of the first line is part of the text."""
     proc = subprocess.run(["tmux"] + list(args), stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip() or "tmux failed")
-    return proc.stdout.decode("utf-8", "replace").strip()
+    out = proc.stdout.decode("utf-8", "replace")
+    return out.strip() if strip else out
+
+
+def capture_pane(pane):
+    """One pane's WHOLE scrollback as text, history included (D60).
+
+    tmux owns that history: it draws on the terminal's alternate screen, so PuTTY's or
+    Tabby's own scrollbar only ever holds the one screenful tmux is showing and cannot
+    reach what scrolled past.  Inside tmux that is copy-mode's job (Ctrl-b [), which is
+    fine for a few lines and hopeless for a config dump - hence this."""
+    return tmux_run("capture-pane", "-p", "-J", "-S", "-", "-t", pane, strip=False)
 
 
 def tmux_try(*args):
@@ -194,6 +207,13 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", local_us
     rows, cols = terminal_size() or (24, 80)          # a detached session would default to 80x24
     try:
         start(targets[0], "new-session", "-d", "-s", session, "-x", str(cols), "-y", str(rows))
+        # How much scrollback a pane keeps is the one thing that decides whether a config
+        # dump that scrolled past is still there at all (tmux's own default is 2000 lines,
+        # and the terminal's scrollbar cannot reach any of it).  A SESSION option, so the
+        # user's other tmux sessions are untouched.  Set before the splits: tmux 3.x
+        # applies it to the pane that already exists, an older one only to later panes.
+        if cfg.tmux_history:
+            tmux_try("set-option", "-t", session, "history-limit", str(cfg.tmux_history))
         for target in targets[1:]:
             start(target, "split-window", "-t", session)
             tmux_try("select-layout", "-t", session, "tiled")
@@ -205,15 +225,24 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", local_us
         # detach-on-destroy the last pane logging out would drop the whole client instead
         # of leaving the client where it was.
         tmux_try("set-option", "-t", session, "detach-on-destroy", "off")
+    if cfg.tmux_mouse != "keep":
+        # "yes": the wheel scrolls a pane's history - but tmux takes the mouse, so
+        # selecting text with it needs Shift held (D29 removed TRuffle's own mouse support
+        # for exactly that cost).  "no" sets it OFF rather than leaving it alone: a
+        # ~/.tmux.conf with `set -g mouse on` is inherited by this session, so "not yes"
+        # would not mean off.  Default "keep" never touches it (truffle.conf: tmux_mouse).
+        tmux_try("set-option", "-t", session, "mouse",
+                 "on" if cfg.tmux_mouse == "yes" else "off")
     tmux_try("set-window-option", "-t", session, "synchronize-panes", "off")   # never type into all
     tmux_try("set-window-option", "-t", session, "pane-border-status", "top")
     tmux_try("set-window-option", "-t", session, "pane-border-format", " #{pane_title} ")
     tmux_try("set-option", "-t", session, "status-left", "[TRuffle]  ")
     consoles = any(t.console for t in targets)
     tmux_try("set-option", "-t", session, "status-right",
-             " %s = back to TRuffle   Ctrl-b o = next pane   exit = leave one device " % back_key()
+             " %s = back to TRuffle   Ctrl-b o = next pane   Ctrl-b [ = scroll/copy   "
+             "exit = leave one device " % back_key()
              + ("  console: log out, then Ctrl-Q " if consoles else ""))
-    tmux_try("set-option", "-t", session, "status-right-length", "120" if consoles else "80")
+    tmux_try("set-option", "-t", session, "status-right-length", "150" if consoles else "110")
     return session, panes
 
 
@@ -281,6 +310,33 @@ class PaneSessions(object):
                     return changed, error, others
                 changed += 1
         return changed, None, others
+
+    def save_scrollback(self, cfg):
+        """Ctrl-G s: one file per pane of OUR sessions with its whole scrollback (D60).
+        Returns (paths written, error texts).  The files are named and placed like session
+        logs, so Ctrl-G f, the list at exit and the log cleanup all pick them up without
+        knowing about them."""
+        self.refresh()
+        paths, errors = [], []
+        for session in self.mine:
+            for pane, (target, user) in sorted(self.panes.get(session, {}).items()):
+                try:
+                    text = capture_pane(pane)
+                except TMUX_ERRORS as e:
+                    errors.append("%s (%s)" % (target.name, e))
+                    continue
+                try:
+                    path = session_log_path(cfg, target.name + "_scrollback", target.dev.host)
+                    with open_log_file(path) as f:
+                        f.write(log_header(target.name, target.dev.host, user).encode("utf-8"))
+                        f.write(text.encode("utf-8"))
+                        if not text.endswith("\n"):
+                            f.write(b"\n")
+                except OSError as e:
+                    errors.append("%s (%s)" % (target.name, e.strerror or e))
+                    continue
+                paths.append(path)
+        return paths, errors
 
     def close(self, sessions):
         """Kill them - you closed them, so they are not reported as "ended"."""

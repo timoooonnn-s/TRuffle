@@ -27,11 +27,18 @@ def next_sort(sort_col, sort_desc, col):
 
 def sort_devices(devices, col, desc, status=()):
     """col indexes the visible columns, then the status columns (status holds one
-    {host: state} per status column; problems sort first).  Empty values always go last."""
+    {host: state} per status column; problems sort first).  Empty values always go last.
+
+    A col past the last status column is no sort at all: the column it named is gone,
+    which happens when the device list is reloaded with fewer columns than the sort was
+    set on.  It used to be an IndexError on the next draw, i.e. TRuffle died."""
     if col is None or not devices:
         return list(devices)
-    if col >= len(devices[0].cells):
-        states = status[col - len(devices[0].cells)]
+    visible = len(devices[0].cells)
+    if col >= visible + len(status):
+        return list(devices)
+    if col >= visible:
+        states = status[col - visible]
 
         def value(d):
             return states.get(d.host, "")

@@ -190,6 +190,7 @@ From top to bottom:
 | `Ctrl-E` | [export](#export) what the search shows, with the PING / SSH results, to a CSV in your home folder |
 | `Ctrl-N` | on an address you typed: [save it](#devices-that-are-not-in-the-list) to your own list, with its login (radius / local / manual). On one of yours (`*`): change its name and login, or `Ctrl-D` forgets it (asks first) |
 | `Ctrl-T` | back into the running [tmux session](#several-devices-at-once-tmux) |
+| `Ctrl-b [` | in a tmux pane: [scroll back / copy](#scrolling-back-and-copying-in-a-pane) — tmux keeps that history, your terminal's scrollbar cannot reach it |
 | `Ctrl-K` | close the running tmux sessions (asks first) |
 | `Ctrl-G` | [settings](#settings) for this session: session log, debug log, forget password, log files |
 | `Ctrl-R` | reload the device list |
@@ -380,6 +381,40 @@ the whole mechanism from first principles — what a Unix socket is, why the tic
 who could and could not get the password, and what we honestly do *not* claim. It's written to be handed
 to a colleague who doesn't work in Linux every day.
 
+### Scrolling back and copying in a pane
+
+**Your terminal's scrollbar and wheel cannot reach a tmux pane's history, and nothing can change
+that.** tmux is a full-screen program: it takes the terminal's alternate screen, so PuTTY, Tabby or
+Ghostty only ever hold the **one screenful** tmux is showing. Everything that scrolled past — the
+`show running-config` you wanted — sits in tmux's own buffer. (TRuffle itself does the same, which is
+why the list does not pile up in your scrollbar either.)
+
+What works instead:
+
+| You want | Do |
+|---|---|
+| scroll back in a pane | `Ctrl-b [` , then `PgUp` / `PgDn` / arrows. `q` leaves |
+| one page up, in one keystroke | `Ctrl-b PgUp` |
+| copy a few lines | `Ctrl-b [` , `Space` at the start, move to the end, `Enter` |
+| search the history instead of scrolling it | `Ctrl-b [` , then `Ctrl-s` (or `/` with `mode-keys vi`) |
+| **a whole config dump out of every pane** | `Ctrl-G` `s` in TRuffle: one **file** per pane with its complete scrollback. `Ctrl-G` `f` shows the paths |
+| paste tmux's buffer into a pane | `Ctrl-b ]` |
+| scroll with the **wheel** | `tmux_mouse = yes` in `truffle.conf` — then selecting text with the mouse needs `Shift` held |
+
+Two settings decide how much there is to scroll back to, both only on TRuffle's own sessions:
+
+- **`tmux_history`** (default `20000`) — lines kept per pane. tmux's own default is 2000, which is the
+  usual reason something "isn't there any more": a full config is longer than that on its own. Costs
+  roughly half a kilobyte per line per pane, so lower it on a busy shared jump host. `0` leaves tmux's
+  setting alone.
+- **`tmux_mouse`** (default `keep`) — `keep` leaves your own tmux's setting alone, `yes` turns the mouse
+  on, `no` turns it **off** even if your `~/.tmux.conf` says `set -g mouse on`.
+
+Getting the copy into your **local** clipboard is your tmux's job, not TRuffle's: `set-clipboard` is a
+tmux **server** option, so setting it would change every tmux session on the machine and not just
+TRuffle's. [`tmux.conf.example`](tmux.conf.example) is a `~/.tmux.conf` you can drop in or merge —
+scrollback, the clipboard over OSC 52, an optional mouse toggle, and the two rebindings not to make.
+
 ## Terminal servers (console)
 
 > Only for rows whose name matches `console_hosts` (default `*-*-ts?-*`). Turn it off with `console_hosts =`.
@@ -520,7 +555,8 @@ that won't log in. **`Ctrl-G`** opens them without restarting TRuffle:
 | `l` | Session log | start/stop recording ssh sessions to files ([details](#session-logging)), **including tmux panes that are already running**. Shows the folder while on - `~` for your home directory, and a path too long for the window keeps its end (`…/by-user/logs`) |
 | `d` | Debug log | start/stop recording what happens around each login ([details](#debug-log)). Shows the file while on |
 | `p` | Forget the stored password | drops it now, e.g. before you leave your desk — the [local accounts](#terminal-servers-console) too. Running sessions and tmux panes are untouched |
-| `f` | Log files of this session | lists every log file written since TRuffle started, with its [full path](#where-the-log-files-are) |
+| `s` | The tmux panes' scrollback | writes **one file per pane** with its complete history — for a config dump that is the way out of a pane ([why](#scrolling-back-and-copying-in-a-pane)). Named and cleaned up like session logs, and `f` lists them |
+| `f` | Log files of this session | lists every log file written since TRuffle started (the scrollback files too), with its [full path](#where-the-log-files-are) |
 | `ESC` | | close |
 
 Changes apply to **this TRuffle only** and take effect on the next connection (the session log also on running tmux panes) — put them in
@@ -895,6 +931,9 @@ A second TRuffle window of yours that logs at the same time shows up in the list
 | Login works with plain ssh but not in TRuffle | Start with `truffle --debug`, try again, and look at the [debug log](#debug-log) |
 | `Ctrl-G` shows the log directory as `…/truffle/logs` | The window is only so wide: a path that does not fit keeps its **end**, with `…` for what was dropped (`~` stands for your home directory). `f` in that window, `truffle --logs` and `truffle --check` print every path in full |
 | A sentence in a window stops mid-word, with or without a `…` | Fixed in 2.6: the windows wrap their text and grow for it. A `…` is now left only when the screen is too **short** for the window to grow - make the terminal a few rows taller. See [terminal size](#1-check-the-requirements) |
+| In a tmux pane I can't scroll back with the scrollbar or the wheel to copy something | tmux owns that history and your terminal cannot reach it — `Ctrl-b [` scrolls it, `Ctrl-G` `s` writes every pane's whole scrollback to a file. [The whole story](#scrolling-back-and-copying-in-a-pane) |
+| It scrolls back, but only a screenful or two | tmux keeps 2000 lines per pane by default. TRuffle sets `tmux_history` (20000) on its own sessions; for the panes you open yourself put `set -g history-limit 50000` in `~/.tmux.conf` ([example](tmux.conf.example)) |
+| The mouse is tmux's in TRuffle's panes although I never asked for it | your own `~/.tmux.conf` has `set -g mouse on` and TRuffle's sessions inherit it. `tmux_mouse = no` turns it off for them; the default `keep` deliberately leaves your setting alone |
 | Screen garbled, or still the old size after resizing the window | `Ctrl-L`. TRuffle follows a resize within a fraction of a second, also after an ssh session; if not, `Ctrl-L` redraws |
 | Every ssh shows `failed`, even good logins | Run `truffle --check`: if `ssh results` says `NOT RELIABLE`, TRuffle cannot see sessions start on this system - send the output. Also check `ssh_options` has no `-T` / `RequestTTY=no` |
 | Not sure what's wrong | `truffle --check` |

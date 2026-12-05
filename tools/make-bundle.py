@@ -34,7 +34,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Without git, only these project files are shipped.
-ALLOW = re.compile(r"^(truffle|[^/]+\.md|data\.example\.csv|truffle\.conf\.example|\.git(ignore|attributes)"
+ALLOW = re.compile(r"^(truffle|[^/]+\.md|data\.example\.csv|(truffle|tmux)\.conf\.example"
+                   r"|\.git(ignore|attributes)"
                    r"|(tests|tools)/[^/]+\.py|src/truffle/([^/]+/)?[^/]+\.py)$")
 VERSION_FILE = os.path.join("src", "truffle", "__init__.py")
 # Never shipped, even if tracked: site data, local settings, build output, caches.

@@ -1,5 +1,6 @@
 """The screen helpers that need no terminal: help page, theme, keys, paste, cells."""
 
+import csv
 import glob
 import os
 import re
@@ -8,7 +9,7 @@ import time
 import unittest
 
 from support import SRC, FakeWin, TempDir, args
-from truffle import config, results, state, tmux
+from truffle import config, export, results, state, tmux
 from truffle.results import Results
 from truffle.ui import dialogs, draw, keys, pages, switchlist, theme
 
@@ -326,6 +327,30 @@ class TestDrawingHelpers(unittest.TestCase):
                 self.assertTrue(shown.startswith("\u2026"), "%d: %r" % (width, shown))
         self.assertEqual(draw.short_path(long, 12), "\u2026/timmy/logs")
 
+    def test_the_typed_row_hint_has_a_place_in_a_two_column_table(self):
+        """The row of an address you typed says "not in the list - ^N saves it" in its
+        first EMPTY column.  A two-column table has none - `columns = <h>:Name, <h>:IP`
+        is the documented Infoblox setup, and it is also the fallback when under two of
+        the configured columns exist - and the row then said nothing at all."""
+        hint = "not in the list \u00b7 ^N saves it"
+        five, widths5 = ["10.0.0.9", "10.0.0.9", "", "", ""], [12, 13, 8, 20, 9, 10, 12]
+        two, widths2 = ["10.0.0.9", "10.0.0.9"], [24, 15, 10, 12]
+        # unchanged: it borrows the first empty column
+        at, room = draw.row_hint_slot(five, widths5, 4, 120, False)
+        self.assertEqual(at, 4 + 12 + 13 + 4)
+        self.assertGreaterEqual(room, len(hint))
+        # two columns: the free PING / SSH cells and the rest of the line
+        at, room = draw.row_hint_slot(two, widths2, 4, 80, False)
+        self.assertEqual(at, 4 + 24 + 15 + 4)
+        self.assertGreaterEqual(room, len(hint))
+        self.assertEqual(draw.fit(hint, room, "\u2026").rstrip(), hint)
+        # a result in those cells wins - it is the row's own data
+        self.assertEqual(draw.row_hint_slot(two, widths2, 4, 80, True), (0, 0))
+        # and it never runs over the right edge, however narrow
+        for width in range(40, 121):
+            at, room = draw.row_hint_slot(two, widths2, 4, width, False)
+            self.assertLessEqual(at + room, width - 1, width)
+
     def test_a_settings_row_shortens_a_path_but_not_a_hint(self):
         self.assertEqual(dialogs.row_text("0", "f: paths", 8), "0  f: paths")
         self.assertEqual(dialogs.row_text("on", "/srv/a/very/long/way/down/to/logs", 12),
@@ -388,6 +413,27 @@ class TestSwitchList(TempDir):
         lst.set_query("nothing matches")
         lst.move(1)
         self.assertIsNone(lst.selected())
+
+    def test_a_sort_whose_column_is_gone_after_a_reload_is_dropped(self):
+        """Sorting by PING / SSH (F6 / F7) and then reloading a list with fewer columns -
+        another export, or the list unreadable and only your own devices left (D55) -
+        indexed past the status columns and killed TRuffle on the next draw."""
+        csv_path = self.write("wide.csv", "Name;IP;subnet;aliases;comment\n"
+                                          "ab-1;10.0.0.1;ber;Core;5520\n")
+        conf = self.write("wide.conf", "[truffle]\ndata = %s\n" % csv_path)
+        st = state.UserState(os.path.join(self.tmp, "st"))
+        st.save_device("10.0.0.9", "lab-box")                     # survives the reload
+        lst = switchlist.SwitchList(config.load_config(args(config=conf)), st, Results())
+        lst.load()
+        self.assertEqual(lst.ncols(), 7)                          # 5 columns + PING + SSH
+        self.assertTrue(lst.set_sort(lst.ncols() - 1))            # the SSH column, F7
+        os.unlink(csv_path)                                       # the export is gone
+        lst.load()                                                # Ctrl-R
+        self.assertEqual(lst.ncols(), 4)                          # fallback: Name, IP + both
+        self.assertIsNotNone(lst.load_error)
+        self.assertIsNone(lst.sort_col)                           # dropped, like ESC does
+        self.assertEqual([d.name for d in lst.view], ["lab-box"])
+        self.assertTrue(lst.set_sort(0))                          # and sorting works again
 
     def test_a_status_sort_follows_new_results(self):
         lst = self.make()
@@ -484,6 +530,22 @@ class TestTypedAndSavedDevices(TempDir):
         self.assertEqual([d.name for d in lst.view], ["lab-box"])
         lst.set_query("10.0.0.8")
         self.assertEqual(lst.selected().cells, ["10.0.0.8", "10.0.0.8"])
+
+    def test_the_export_still_names_them_without_a_device_list(self):
+        """Ctrl-E reads `headers` from the list; without one it stayed empty, and the CSV
+        came out with the five result columns and nothing else - no name, no address,
+        while the footer said "Exported 1 device"."""
+        conf = self.write("c.conf", "[truffle]\ndata = %s/nope.csv\n" % self.tmp)
+        st = state.UserState(os.path.join(self.tmp, "st"))
+        st.save_device("10.0.0.9", "lab-box")
+        lst = switchlist.SwitchList(config.load_config(args(config=conf)), st, Results())
+        lst.load()
+        path = export.export_csv(os.path.join(self.tmp, "e.csv"), lst.view, lst.headers,
+                                 lst.delimiter, lst.results)
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.reader(f, delimiter=lst.delimiter))
+        self.assertEqual(rows[0][:2], ["Name", "IP"])
+        self.assertEqual(rows[1][:2], ["lab-box", "10.0.0.9"])
 
 
 class TestPaneSessions(unittest.TestCase):

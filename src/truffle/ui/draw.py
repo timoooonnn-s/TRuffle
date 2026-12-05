@@ -80,6 +80,27 @@ def wrap_lines(lines, width):
     return out
 
 
+def row_hint_slot(cells, widths, table_x, screen_w, has_result):
+    """(x, room) for the hint on a typed-address row ("not in the list - ^N saves it"),
+    or (0, 0) when there is nowhere to put it.
+
+    It borrows the first EMPTY column of the row.  A table whose every column is filled
+    has none - two columns do that (the documented `columns = PRIMARY_DN_CODE:Name,
+    ADDRESS:IP`, and the fallback when under two of the configured columns exist) - and
+    the row then said nothing at all about being an address you typed; only the missing
+    `*` gave it away.  So the hint falls back to the PING / SSH cells and the rest of the
+    line, which are free as long as that address has no result yet.  A real result wins."""
+    if "" in cells:
+        i = cells.index("")
+        return (table_x + sum(widths[:i]) + 2 * i,
+                sum(widths[i:len(cells)]) + 2 * (len(cells) - i - 1))
+    if has_result:
+        return 0, 0
+    x = table_x + sum(widths[:len(cells)]) + 2 * len(cells)
+    room = max(0, screen_w - 1 - x)
+    return (x, room) if room else (0, 0)       # no room is no slot, never an x off-screen
+
+
 def age_text(seconds):
     """'now', '12m', '5h', '3d': how old a ping / ssh result is, short enough for its cell.
     Hours up to two days, because "26h" is still "since yesterday morning"."""

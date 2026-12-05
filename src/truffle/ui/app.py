@@ -29,7 +29,7 @@ from ..terminal import which
 from ..tmux import PaneSessions
 from .actions import Actions
 from .dialogs import save_dialog, settings_window
-from .draw import fit, fit_widths, put, status_cell
+from .draw import fit, fit_widths, put, row_hint_slot, short_path, status_cell
 from .pages import COMMANDS, details_lines, help_lines, log_lines
 from .screen import Screen
 from .switchlist import SwitchList
@@ -259,11 +259,11 @@ class App(object):
                 if pos < visible:
                     put(scr, y, x + pos, value[pos], th.match_sel if sel else th.match)
             x += widths[i] + 2
-        if hint and "" in d.cells:             # the first empty column says what this row is
-            i = d.cells.index("")
-            room = sum(widths[i:len(d.cells)]) + 2 * (len(d.cells) - i - 1)
-            put(scr, y, TABLE_X + sum(widths[:i]) + 2 * i, fit(hint, room, sym["more"]),
-                th.age_sel if sel else th.hint)
+        if hint:
+            at, room = row_hint_slot(d.cells, widths, TABLE_X, w,
+                                     any(self.results.get(kind, d.host) for kind in KINDS))
+            if room:
+                put(scr, y, at, fit(hint, room, sym["more"]), th.age_sel if sel else th.hint)
         for k, kind in enumerate(KINDS):
             state = self.results.get(kind, d.host)
             width = widths[len(d.cells) + k]
@@ -627,6 +627,25 @@ class App(object):
                               self.screen.scr.getmaxyx()[1])
         self.screen.show_text("details %s %s" % (self.screen.sym["sep"], dev.name), lines=lines)
 
+    def save_scrollback(self):
+        """Ctrl-G s: a file per tmux pane with its whole scrollback (D60).
+
+        tmux draws on the terminal's alternate screen, so PuTTY's and Tabby's own
+        scrollbars only ever hold the one screenful tmux shows - what scrolled past lives
+        in tmux's history, reachable with Ctrl-b [ and nowhere else.  Copy-mode is fine
+        for a few lines; for a config dump this writes the lot to a file instead, where
+        Ctrl-G f, the list at exit and the log cleanup treat it like any session log."""
+        paths, errors = self.panes.save_scrollback(self.cfg)
+        if not paths and not errors:
+            self.message("No open tmux pane of this TRuffle - mark 2 or more devices with Tab, then ssh",
+                         seconds=10)
+            return
+        text = "Saved the scrollback of %d pane%s to %s (Ctrl-G f: the paths)" % (
+            len(paths), "" if len(paths) == 1 else "s", short_path(self.cfg.log_dir))
+        if errors:
+            text = "%s - NOT saved: %s" % (text, "; ".join(errors[:2]))
+        self.message(text, error=bool(errors), seconds=15)
+
     def show_logs(self):
         files = logs_since(self.cfg, self.cfg.started)
         self.screen.show_text("log files", lines=log_lines(self.screen.th, self.cfg, files))
@@ -648,6 +667,8 @@ class App(object):
                     self.actions.forget_logins("you asked")
                 else:
                     self.message("No password is stored")
+            elif key == "s":
+                self.save_scrollback()
             elif key == "f":
                 self.show_logs()
 
@@ -660,6 +681,9 @@ class App(object):
             rows.append((key, label, "on" if on else "off", extra))
         held = self.creds.held_names()        # it drops them all, so it names them all
         rows.append(("p", "Forget the stored logins now", "held" if held else "not held", " + ".join(held)))
+        panes = sum(len(p) for p in self.panes.panes.values())
+        rows.append(("s", "Save the tmux panes' scrollback", "%d pane%s" % (panes, "" if panes == 1 else "s")
+                     if panes else "no panes", "Ctrl-b [ scrolls in tmux"))
         written = logs_since(cfg, cfg.started)
         rows.append(("f", "Log files of this session", "%d" % len(written), "f: paths"))
         return rows

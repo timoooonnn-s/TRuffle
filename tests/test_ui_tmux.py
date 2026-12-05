@@ -407,7 +407,9 @@ class UiSmokeTest(unittest.TestCase):
         deadline, saved = time.time() + 5, ""
         while "127.0.0.1\tping\tup" not in saved and time.time() < deadline:
             time.sleep(0.2)
-            saved = open(status).read() if os.path.exists(status) else ""
+            if os.path.exists(status):
+                with open(status) as f:            # a `with`: the loop leaked a handle per turn
+                    saved = f.read()
         self.assertIn("127.0.0.1\tping\tup", saved)
         self.start()
         self.keys("ping:up", literal=True)
@@ -756,6 +758,52 @@ class UiSmokeTest(unittest.TestCase):
             time.sleep(0.2)
         time.sleep(1)                            # give a pipe that wrongly survived time to write
         self.assertNotIn("after the log", self.wait_for_log(logs, "show vlan"))
+
+    def test_ctrl_g_s_writes_each_panes_whole_scrollback_to_a_file(self):
+        """D60: tmux owns the scrollback, so PuTTY's and Tabby's own scrollbars cannot
+        reach what scrolled past in a pane.  Ctrl-G -> s writes the lot to a file per
+        pane - the way a config dump gets out without copy-mode.  The output here is
+        longer than a pane is tall, so it only passes if the HISTORY came along."""
+        self.start("tmux_history = 9000\n")
+        self.mark_two_and_ssh("secret")
+        session = self.wait_for_session()
+        self.wait_in_panes(session, "FAKE-SW:1>")
+        pane = self.panes(session)[0]
+        tmux("send-keys", "-t", pane, "-l", "scrollmany")       # fake_ssh: 200 numbered lines
+        tmux("send-keys", "-t", pane, "Enter")
+        deadline = time.time() + 10
+        while "scrollback-line-200" not in tmux("capture-pane", "-p", "-t", pane):
+            self.assertLess(time.time(), deadline, "the pane never printed the long output")
+            time.sleep(0.2)
+        # gone from the visible pane, still in tmux's history
+        self.assertNotIn("scrollback-line-001", tmux("capture-pane", "-p", "-t", pane))
+        logs = os.path.join(self.tmp, ".local", "state", "truffle", "logs")
+        self.assertFalse(os.path.isdir(logs) and os.listdir(logs), "the session log is off")
+        self.keys("C-g")
+        self.wait_for("Settings")
+        self.keys("s")
+        self.wait_for("Saved the scrollback of 2 panes")
+        self.keys("Escape")
+        files = sorted(os.listdir(logs))
+        self.assertEqual(len(files), 2, files)                   # one per pane
+        texts = ""
+        for name in files:
+            path = os.path.join(logs, name)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            self.assertIn("_scrollback", name)
+            with open(path, encoding="utf-8") as f:
+                texts += f.read()
+        self.assertIn("scrollback-line-001", texts)              # the part that scrolled away
+        self.assertIn("scrollback-line-200", texts)
+        self.assertIn("TRuffle session log: fake-good", texts)   # the header names the device
+        self.assertNotIn("secret", texts)                        # never the password
+        self.keys("C-g")                                         # and Ctrl-G f lists them
+        self.wait_for("Settings")
+        self.keys("f")
+        self.wait_for("log files")
+        for name in files:
+            self.wait_for(name)
+        self.keys("Escape")
 
     def test_panes_started_with_the_log_on_are_recorded_from_the_login(self):
         self.keys("C-g")

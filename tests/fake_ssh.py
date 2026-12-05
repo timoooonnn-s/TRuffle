@@ -3,7 +3,8 @@
 
   10.99.0.1  password "secret", then a small CLI ("exit" ends the session with
              exit code 255 like many switches do; "pwtest" prints a password prompt;
-             "denied" prints "Permission denied" like a rejected command)
+             "denied" prints "Permission denied" like a rejected command; "scrollmany"
+             prints 200 numbered lines, more than a pane is tall)
   10.99.0.2  host key changed while $HOME/.ssh/known_hosts mentions 10.99.0.2
   10.99.0.3  connection timeout
   10.99.0.6  connection timeout with the macOS wording ("Operation timed out")
@@ -138,6 +139,9 @@ def switch_cli(host):
                     break
                 if cmd == "pwtest":
                     s.write("got %r\n" % s.read_line("Enter password:", echo=False).strip())
+                elif cmd == "scrollmany":
+                    # more output than a pane is tall: what the scrollback test needs
+                    s.write("".join("scrollback-line-%03d\n" % n for n in range(1, 201)))
                 elif cmd == "denied":
                     s.write("Permission denied\n")
                 elif cmd:

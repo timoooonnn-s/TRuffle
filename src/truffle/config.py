@@ -42,6 +42,8 @@ DEFAULTS = {
     "password_lifetime": str(PASSWORD_LIFETIME_MINUTES),
     "charset": "auto",
     "tmux": "yes",
+    "tmux_history": "20000",
+    "tmux_mouse": "keep",
     "console_hosts": "*-*-ts?-*",
     "console_login": "{user}:{port}",
     "console_port_base": "7000",
@@ -49,6 +51,7 @@ DEFAULTS = {
 }
 PATH_OPTIONS = ("data", "log_dir", "state_dir")       # relative = relative to the file that set it
 CHARSET_SETTINGS = ("auto", "unicode", "ascii")
+MOUSE_SETTINGS = ("keep", "yes", "no")        # tmux_mouse: inherit / on / off
 
 
 class ConfigError(Exception):
@@ -75,6 +78,8 @@ class Config:
     password_lifetime: int      # minutes, 0 = until TRuffle exits
     charset_setting: str        # auto / unicode / ascii
     tmux: bool
+    tmux_history: int           # scrollback lines per pane, 0 = leave tmux's own setting
+    tmux_mouse: str             # keep / yes / no - the mouse in TRuffle's own panes
     console_hosts: list         # lower-case name patterns of terminal servers
     console_login: str          # "{user}:{port}"
     console_port_base: int
@@ -231,6 +236,16 @@ def load_config(args):
     charset = "ascii" if args.ascii else (raw["charset"] or "auto").lower()
     if charset not in CHARSET_SETTINGS:
         raise ConfigError("charset: use auto, unicode or ascii")
+    # Three values, not yes/no: "no" has to be able to mean OFF.  The user's own
+    # ~/.tmux.conf may well say `set -g mouse on`, and TRuffle's sessions inherit that -
+    # so a plain "not yes" would leave the mouse on and the option would look broken.
+    tmux_mouse = (raw["tmux_mouse"] or "keep").strip().lower()
+    if tmux_mouse in ("1", "true", "on"):
+        tmux_mouse = "yes"
+    elif tmux_mouse in ("0", "false", "off"):
+        tmux_mouse = "no"
+    if tmux_mouse not in MOUSE_SETTINGS:
+        raise ConfigError("tmux_mouse: use keep, yes or no")
     console_login = raw["console_login"] or DEFAULTS["console_login"]
     if "{port}" not in console_login or re.search(r"\{(?!user\}|port\})", console_login):
         raise ConfigError("console_login: use {user} and {port}, e.g. {user}:{port}")
@@ -252,6 +267,8 @@ def load_config(args):
         password_lifetime=parse_int(raw["password_lifetime"], "password_lifetime", 0, 1440),
         charset_setting=charset,
         tmux=parse_bool(raw["tmux"], "tmux"),
+        tmux_history=parse_int(raw["tmux_history"], "tmux_history", 0, 200000),
+        tmux_mouse=tmux_mouse,
         console_hosts=[p.lower() for p in re.split(r"[\s,]+", raw["console_hosts"]) if p],
         console_login=console_login,
         console_port_base=parse_int(raw["console_port_base"], "console_port_base", 0, 65000),

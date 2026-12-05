@@ -1,0 +1,95 @@
+# ~/.tmux.conf - so you can get text OUT of a tmux pane
+#
+# Copy this to ~/.tmux.conf (or merge it into yours), then `tmux kill-server` and start
+# again - tmux reads this file once, when its server starts.  It changes YOUR tmux, so it
+# covers the panes you open yourself as well as TRuffle's.
+#
+#
+# WHY SCROLLING BACK DOES NOT WORK THE WAY IT DOES WITHOUT TMUX
+#
+# tmux is a full-screen program: it takes the terminal's alternate screen, so PuTTY,
+# Tabby or Ghostty only ever hold the ONE screenful tmux is showing.  Everything that
+# scrolled past sits in tmux's own history, and the terminal's scrollbar and wheel cannot
+# reach it.  Nothing fixes that - no setting here or in TRuffle can hand PuTTY's scrollbar
+# tmux's buffer.  What you can do is keep more history, reach it from inside tmux, and get
+# the selection into your local clipboard.  That is all this file does.
+#
+# The keys (tmux's own defaults - these need no config at all):
+#
+#   Ctrl-b [        into copy-mode; then PgUp / PgDn / arrows walk the history
+#   Ctrl-b PgUp     into copy-mode AND one page up, in one go
+#   Space           start a selection, then move to its end
+#   Enter           copy it
+#   q  /  ESC       leave copy-mode
+#   Ctrl-b ]        paste tmux's buffer into the pane
+#
+# For a whole config dump, copy-mode is the wrong tool - use a file:
+#
+#   in TRuffle:  Ctrl-G then s     every pane's complete scrollback, one file each
+#                Ctrl-G then f     shows where they went
+#   by hand:     tmux capture-pane -p -J -S - -t %3 > ~/pane.txt
+#
+# =======================================================================================
+
+# THE most useful line in this file.  tmux keeps 2000 lines per pane by default, which is
+# the usual reason something "isn't there any more" - a `show running-config` is longer
+# than that on its own.  Costs memory: roughly half a kilobyte per line per pane, so this
+# is tens of MB with a handful of panes open.  Lower it on a busy shared jump host.
+set -g history-limit 50000
+
+# Let what you copy in tmux reach your LOCAL clipboard, through the terminal (OSC 52), so
+# Ctrl-V works on your own machine.  tmux 3.x already defaults to "external"; set it
+# anyway for an older tmux on the jump host.  Tabby and Ghostty support it; PuTTY only
+# from 0.78, and it has to be allowed in its settings.  Where it is unsupported nothing
+# breaks - the copy just stays in tmux's own buffer.
+#
+# "external", NOT "on", deliberately: "on" also lets a program INSIDE a pane set your
+# clipboard, so the output of a device you are logged in to could overwrite what you
+# copied.  "external" keeps it to tmux's own copy-mode.
+set -g set-clipboard external
+
+# THE MOUSE.  With this the wheel scrolls a pane's history and you can select with the
+# mouse.  The cost: tmux then OWNS the mouse, so the terminal's own select-to-copy needs
+# SHIFT held down, in every pane, all day.  Worth it for some people and not for others,
+# which is why the toggle below matters more than the default.
+set -g mouse on
+
+# Ctrl-b m toggles the mouse, so you can drop it for one Shift-free selection and put it
+# back.  Keep this if you keep the line above.
+bind-key m set -g mouse \; display-message "Mouse: #{?mouse,ON,OFF}"
+
+# Mouse-drag copies.  PORTABLE on purpose: pbcopy exists on a Mac and NOT on a RHEL jump
+# host, and `copy-pipe-and-cancel "pbcopy"` on a host without pbcopy loses the selection
+# silently - the drag looks like it did nothing.  So: pbcopy where there is one, and
+# otherwise tmux's own copy, which set-clipboard above carries to your local machine.
+if-shell "command -v pbcopy" {
+    bind-key -T copy-mode    MouseDragEnd1Pane send-keys -X copy-pipe-and-cancel "pbcopy"
+    bind-key -T copy-mode-vi MouseDragEnd1Pane send-keys -X copy-pipe-and-cancel "pbcopy"
+} {
+    bind-key -T copy-mode    MouseDragEnd1Pane send-keys -X copy-selection-and-cancel
+    bind-key -T copy-mode-vi MouseDragEnd1Pane send-keys -X copy-selection-and-cancel
+}
+
+# Search the history instead of scrolling it: Ctrl-b [ then Ctrl-s (the default emacs
+# keys) or / with vi keys.  Uncomment for vi keys in copy-mode:
+#setw -g mode-keys vi
+
+# =======================================================================================
+# TWO WARNINGS, IF YOU ARE MERGING THIS INTO AN EXISTING CONFIG
+#
+# 1. DO NOT bind PgUp without the prefix (`bind -n PPage ...`).  tmux would then eat PgUp
+#    before the program in the pane sees it - including TRuffle's own list, less and vim.
+#    Ctrl-b PgUp already does the job.
+#
+# 2. DO NOT rebind Ctrl-b s to synchronize-panes.  In tmux it means "pick a session", and
+#    in a TRuffle session it is one keystroke away from typing into NINE logged-in devices
+#    at once - which is why TRuffle sets synchronize-panes off on every session it opens.
+#    If you want a sync toggle, put it on a letter nothing else uses:
+#      bind-key S setw synchronize-panes \; display-message "Sync: #{?pane_synchronized,ON,OFF}"
+#
+# TRUFFLE'S OWN PANES
+#
+# TRuffle sets history-limit on the sessions it opens (truffle.conf: tmux_history, 20000
+# by default) and can switch the mouse on there (tmux_mouse = yes).  It deliberately does
+# NOT touch set-clipboard: that is a tmux SERVER option, so setting it would change your
+# whole tmux and not just TRuffle's sessions.  That is what this file is for.
