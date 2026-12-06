@@ -17,7 +17,7 @@ from .export import exports_since
 from .inventory import DEVICE_LOGINS, DataError, build_devices, data_age, data_issues, days_ago, read_table
 from .logs import keep_text, list_logs, log_sink, logs_since
 from .pane import pane_main
-from .session import raw_mode_visible
+from .session import not_plain_ssh, raw_mode_visible
 from .state import CONSOLE_MODES, SERVER_MODES
 from .terminal import bracketed_paste, harden_process, which
 from .tmux import truffle_sessions
@@ -75,9 +75,22 @@ def check(cfg):
     except DataError as e:
         print("  ERROR: %s" % e)
         ok = False
-    for name, path in (("ssh", which(cfg.ssh_command[0])), ("ping", which("ping"))):
-        print("%-13s: %s" % (name, path or "NOT FOUND"))
-        ok = ok and path is not None
+    ssh_path, plain = which(cfg.ssh_command[0]), which("ssh")
+    if (ssh_path is None and not_plain_ssh(cfg.ssh_command) and plain is not None
+            and cfg.ssh_fallback != "no"):
+        # The configured command is missing, but the plain ssh TRuffle falls back to is
+        # there: a WARNING, not "cannot run".  Every login still works, without the
+        # wrapper - for chromaterm that means without the colours (D61).  `ssh_fallback =
+        # no` turns it back into an error, because then nothing would connect.
+        print("ssh          : %s NOT FOUND - %s instead%s" % (
+            cfg.ssh_command[0], plain, ", after asking" if cfg.ssh_fallback == "ask" else ""))
+        no_warnings = False
+    else:
+        print("%-13s: %s" % ("ssh", ssh_path or "NOT FOUND"))
+        ok = ok and ssh_path is not None
+    ping_path = which("ping")
+    print("%-13s: %s" % ("ping", ping_path or "NOT FOUND"))
+    ok = ok and ping_path is not None
     # The SSH column knows a login worked only by seeing ssh switch the pty to raw mode.
     if raw_mode_visible():
         print("ssh results  : ok (a started session is recognised)")

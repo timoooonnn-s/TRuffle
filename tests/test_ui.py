@@ -6,10 +6,11 @@ import os
 import re
 import textwrap
 import time
+import types
 import unittest
 
 from support import SRC, FakeWin, TempDir, args
-from truffle import config, export, results, state, tmux
+from truffle import config, export, inventory, results, state, tmux
 from truffle.results import Results
 from truffle.ui import dialogs, draw, keys, pages, switchlist, theme
 
@@ -203,6 +204,42 @@ class TestLoginWindowText(unittest.TestCase):
                          "Forgotten 1 h 30 min after you typed it, or when you quit")
         self.assertEqual(dialogs.login_hints(0)[1], "Forgotten when TRuffle exits")
         self.assertIn("never written to disk", dialogs.login_hints(600)[0])
+
+
+class TestDetailsPage(unittest.TestCase):
+    """The details page carries the only lasting answer to "how did I get in?"."""
+
+    def device(self):
+        cfg = types.SimpleNamespace(columns=[("Name", "Name"), ("IP", "IP")])
+        rows = [{"Name": "sw1", "IP": "10.0.0.1"}]
+        return inventory.build_devices(["Name", "IP"], rows, cfg)[0][0]
+
+    def labels(self, state, reason):
+        dev = self.device()
+        res = Results()
+        res.set("ssh", dev.host, state, time.time(), reason)
+        lines = pages.details_lines(theme.Theme("ascii"), dev, res, 0, 80)
+        return [parts[0][0].strip() for parts in lines], \
+               " ".join(parts[-1][0] for parts in lines)
+
+    def test_a_failure_is_called_a_failure(self):
+        labels, text = self.labels(results.SSH_FAILED, "login refused (wrong password?)")
+        self.assertIn("why it failed", labels)
+        self.assertNotIn("note", labels)
+        self.assertIn("login refused", text)
+
+    def test_a_login_that_worked_a_different_way_is_a_note_not_a_failure(self):
+        """D61: the reason field is also how a login WITHOUT the configured wrapper is
+        recorded.  Labelled "why it failed", it would have called a good login a failure."""
+        labels, text = self.labels(results.SSH_OK, "connected with plain ssh - ct could not be run")
+        self.assertIn("note", labels)
+        self.assertNotIn("why it failed", labels)
+        self.assertIn("connected with plain ssh", text)
+
+    def test_no_reason_adds_no_row(self):
+        labels, _ = self.labels(results.SSH_OK, "")
+        self.assertNotIn("note", labels)
+        self.assertNotIn("why it failed", labels)
 
 
 class TestTheme(unittest.TestCase):

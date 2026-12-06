@@ -1563,3 +1563,73 @@ the screen, which nobody had noticed because no test opened it on a narrow one.
   was dropped), a settings row shortening a path but not a hint, and a tmux run that reads the
   `Session log` row - the end of a deep log path must be on it, and at 46 columns every row of the
   window must still have both of its borders.
+
+## D60: Getting text out of a tmux pane (user, 2026-12-05)
+- User: "in tmux (with or without truffle) its hard to copy something because the cursor doesn't scroll
+  back in the terminal like it normally would." Asked for brutal honesty.
+- *The honest half first:* nothing can fix it the way it was asked. tmux is a full-screen program and
+  takes the terminal's **alternate screen** (`infocmp xterm`: `smcup=\E[?1049h`), so PuTTY, Tabby and
+  Ghostty only ever hold the one screenful tmux shows. TRuffle's own ncurses screen does the same. No
+  setting here or in tmux can hand a terminal's scrollbar tmux's buffer. What is left: keep more history,
+  reach it from inside tmux, and get a whole dump out as a **file**.
+- Measured, not assumed (tmux 3.8): `mouse` and `history-limit` are **session** options, `set-clipboard`
+  is a **server** option. `history-limit` set after `new-session` applies to the pane that already exists
+  on 3.x (4002 lines retained in the probe), an older tmux only to later panes - so it is set **before**
+  the splits, and panes 2-9 get it either way.
+- `Ctrl-G` `s` -> `PaneSessions.save_scrollback`: `capture-pane -p -J -S -` per pane of our sessions, one
+  file each, named and placed like a session log. `Ctrl-G` `f`, the list at exit and the log cleanup pick
+  them up without knowing about them. The user's answer to "what do you copy" was "a whole screenful or
+  a config dump", and for that a file beats any clipboard.
+- `tmux_history` (20000) and `tmux_mouse` on TRuffle's own sessions. **`tmux_mouse` has three values, not
+  yes/no:** the user's own `~/.tmux.conf` says `set -g mouse on`, which TRuffle's sessions inherit, so a
+  bare "not yes" could not express *off* and the option would have looked broken. `keep` / `yes` / `no`.
+- **TRuffle deliberately does not touch `set-clipboard`:** it is server-scoped, so setting it would change
+  every tmux session on the jump host. It belongs in the user's own config, and as `external` rather than
+  `on` - `on` lets a program *inside* a pane set the clipboard, so a logged-in device's output could
+  overwrite what you copied. `tmux.conf.example` ships it with that reasoning.
+- Read the user's real `~/.tmux.conf` instead of guessing, which changed the diagnosis: it has **no
+  `history-limit`** (every pane stuck on tmux's 2000-line default - the actual cause), two
+  `copy-pipe-and-cancel "pbcopy"` binds that **lose the selection silently on the RHEL jump host** (no
+  pbcopy there; `tmux.conf.example` uses `if-shell "command -v pbcopy"` with
+  `copy-selection-and-cancel` as the fallback), and `bind-key s setw synchronize-panes` - stock tmux's
+  "pick a session" key, one keystroke from typing into nine logged-in switches, which is why
+  `synchronize-panes off` is set on every session TRuffle opens.
+- *Tester:* a tmux run that marks two switches, scrolls 200 lines past the pane, then `Ctrl-G` `s`: the
+  line that has left the visible pane is in the written file, mode 0600, `_scrollback` in the name, the
+  header names the device, the password appears nowhere, and `Ctrl-G` `f` lists both files.
+
+## D61: `ssh_command` cannot be run -> the plain ssh instead (user, 2026-12-06)
+- User: "When a user enters an alternatative ssh command in his config (like I did for ct ssh) and
+  something doesn't work with the connection, fall back to normal ssh that truffle normally would use."
+- *Asked first, because "something doesn't work" is three different things.* The user chose the narrow
+  trigger and a question before it happens. Then they said what `ct` is: **chromaterm**, a colourizer -
+  which removed the one worry that had made the question worth asking (a wrapper that is a mandated jump
+  or audit path, where going direct would be a silent policy bypass and would send the password down a
+  route nobody configured). With chromaterm the fallback costs **the colours and nothing else**.
+- *The trigger is "the program never ran", not "the connection failed".* `wrapper_could_not_run`: exec
+  failed in the child - exit 127 with TRuffle's own `CANNOT_RUN` marker, no session, no password sent.
+  That is how chromaterm breaks in the field: pip-installed, so missing from another jump host's PATH or
+  left behind in a deleted venv. A bad shebang counts too (the venv's python is gone).
+- *What must never trigger it, and why:* a **refused password** - a second attempt is exactly what
+  `NumberOfPasswordPrompts=1` exists to prevent, and the wrapper plainly worked if it reached a prompt;
+  **Ctrl-C** - you said stop, and through a relaying wrapper that already looks like exit 0 (D53); a
+  **time-out** - that is the device or the route; a **session that started and then died** - the wrapper
+  did its job. Each is a case in the tester.
+- `CANNOT_RUN` is a constant shared by `_spawn` (which writes it) and the check (which reads it), so the
+  two cannot drift. `is_wrapper` (does it relay ssh? D53) and `not_plain_ssh` (is there anything to fall
+  back from?) are different questions and now different functions - `/opt/my tools/ssh` is a real ssh
+  that is not the one on the PATH.
+- `ssh_fallback = ask` (default) / `yes` / `no`. `yes` exists because one tmux pane per device would
+  otherwise ask the same question nine times for a cosmetic wrapper. Only `ssh_command` is dropped;
+  `ssh_options` are ssh's own and are kept.
+- A login that went this way **says so**: `Results` keeps the reason on a successful attempt too, the
+  details page labels the field `note` instead of `why it failed` when the state is not a failure, and the
+  CSV export carries it. A login that did not happen the way `truffle.conf` says must not look like any
+  other.
+- `truffle --check` now reports a missing wrapper as a **warning** (exit 1) rather than "cannot run"
+  (exit 2) while the fallback is on, and names the ssh it would use instead. Verified on the author's own
+  machine, where `ct` is configured and not installed.
+- *Tester:* the signature taken from an exec that really failed through a pty (not a hand-built result);
+  a broken shebang; a seven-case table of what is never the wrapper's fault; the fallback argv keeping
+  `ssh_options`; and `ssh_flow`'s own branching with `run_session` stubbed - ask/yes, ask/no, `yes`
+  without a question, `no` never, and a refused password never retried on any setting.

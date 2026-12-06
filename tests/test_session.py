@@ -465,5 +465,162 @@ class RemoveHostKeyTest(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+class WrapperFallbackTest(PtyTest):
+    """D61: when `ssh_command` cannot be RUN, fall back to the plain ssh TRuffle would
+    normally use.  `ct` is chromaterm - pip-installed, so in the field it goes missing from
+    a jump host's PATH and the only thing the fallback costs is the colours."""
+
+    def result(self, **kw):
+        """A SessionResult with just the fields the decision reads."""
+        r = session.SessionResult()
+        r.exit_code, r.last_line = 255, ""
+        for key, value in kw.items():
+            setattr(r, key, value)
+        return r
+
+    def test_a_wrapper_that_cannot_be_run_is_recognised_through_a_real_pty(self):
+        """The signature the fallback keys on, taken from an exec that really failed -
+        not from a hand-built result that could drift away from reality."""
+        missing = os.path.join(self.home, "no-such-ct")
+        argv = [missing, "ssh", "-l", "timmy", "--", "10.99.0.1"]
+        r, _ = self.session("10.99.0.1", "secret", argv=argv)
+        self.assertEqual(r.exit_code, 127)
+        self.assertFalse(r.started)
+        self.assertFalse(r.password_sent)                 # nothing reached any device
+        self.assertTrue(r.last_line.startswith(session.CANNOT_RUN), r.last_line)
+        self.assertIn(missing, r.last_line)
+        self.assertTrue(session.wrapper_could_not_run(argv, r))
+
+    def test_a_wrapper_with_a_broken_shebang_counts_too(self):
+        """Chromaterm in a venv that was deleted: the file is there and executable, its
+        interpreter is not - exec fails exactly as it does for a missing file."""
+        ct = os.path.join(self.home, "ct-broken-venv")
+        with open(ct, "w") as f:
+            f.write("#!/no/such/venv/bin/python3\nprint('never runs')\n")
+        os.chmod(ct, 0o755)
+        argv = [ct, "ssh", "-l", "timmy", "--", "10.99.0.1"]
+        r, _ = self.session("10.99.0.1", "secret", argv=argv)
+        self.assertEqual(r.exit_code, 127)
+        self.assertTrue(session.wrapper_could_not_run(argv, r), r.last_line)
+
+    def test_what_never_counts_as_the_wrappers_fault(self):
+        """The whole point of the narrow rule.  Each of these is about the DEVICE or about
+        you, and a second connect would be wrong - a refused password most of all: it would
+        be a second password attempt, which NumberOfPasswordPrompts=1 exists to prevent."""
+        ct = ["ct", "ssh"]
+        cases = [
+            ("a refused password", self.result(exit_code=255, auth_failed=True, password_sent=True,
+                                               last_line="Permission denied (publickey).")),
+            ("a password sent, then exec-looking noise", self.result(
+                exit_code=127, password_sent=True, last_line=session.CANNOT_RUN + "x")),
+            ("a session that started", self.result(exit_code=127, started=True,
+                                                   last_line=session.CANNOT_RUN + "x")),
+            ("Ctrl-C while connecting", self.result(exit_code=130, interrupt_typed=True,
+                                                    last_line="^C")),
+            ("a connection that timed out", self.result(exit_code=255,
+                                                        last_line="ssh: connect to host ... timed out")),
+            ("the wrapper's own refusal", self.result(exit_code=1,
+                                                      last_line="ct: not logged in - run ct login")),
+            ("a host key that changed", self.result(exit_code=255, hostkey_changed=True,
+                                                    last_line="Host key verification failed.")),
+        ]
+        for label, r in cases:
+            self.assertFalse(session.wrapper_could_not_run(ct, r), label)
+        # ... and plain ssh has nothing to fall back TO, whatever it says
+        plain = self.result(exit_code=127, last_line=session.CANNOT_RUN + "ssh: no such file")
+        self.assertFalse(session.wrapper_could_not_run(["ssh"], plain))
+        self.assertTrue(session.not_plain_ssh(["ct", "ssh"]))
+        self.assertTrue(session.not_plain_ssh(["/opt/my tools/ssh"]))     # D52's space exception
+        self.assertFalse(session.not_plain_ssh(["ssh"]))
+
+    def test_the_fallback_argv_is_the_plain_ssh_with_the_same_options(self):
+        """Only `ssh_command` is dropped.  `ssh_options` are ssh's own - a ProxyCommand or
+        a KexAlgorithms for an old switch has nothing to do with the wrapper."""
+        from support import args
+        from truffle import config
+        conf = os.path.join(self.home, "f.conf")
+        with open(conf, "w") as f:
+            f.write('[truffle]\nssh_command = "ct ssh"\nssh_options = -o KexAlgorithms=+x\n')
+        cfg = config.load_config(args(config=conf))
+        with_ct = session.build_ssh_argv(cfg, "timmy", "10.0.0.1", inject_password=True)
+        plain = session.build_ssh_argv(cfg, "timmy", "10.0.0.1", inject_password=True,
+                                       command=session.PLAIN_SSH)
+        self.assertEqual(with_ct[:2], ["ct", "ssh"])
+        self.assertEqual(plain[0], "ssh")
+        self.assertEqual(with_ct[2:], plain[1:])              # everything else identical
+        self.assertIn("-o", plain)
+        self.assertIn("KexAlgorithms=+x", plain)
+
+    def flow(self, fallback, answer=b"y", exit_code=127, last_line=None):
+        """ssh_flow with run_session stubbed: what it DECIDES, without a connection.
+        Returns (the argv of every attempt, the notes written, the last result)."""
+        from support import args
+        from truffle import config
+        conf = os.path.join(self.home, "s.conf")
+        with open(conf, "w") as f:
+            f.write('[truffle]\nssh_command = "ct ssh"\nssh_fallback = %s\n' % fallback)
+        cfg = config.load_config(args(config=conf))
+        tries, said = [], []
+
+        def fake_run_session(argv, password=None, log=None, console=None, **kw):
+            tries.append(argv)
+            r = session.SessionResult()
+            r.exit_code = exit_code
+            r.last_line = (session.CANNOT_RUN + "/usr/bin/ct: [Errno 2] No such file or directory"
+                           if last_line is None else last_line)
+            if len(tries) > 1:                 # the fallback attempt gets in
+                r.exit_code, r.started, r.last_line = 0, True, "FAKE-SW:1>"
+            return r
+
+        class FakeNotes(object):
+            def say(self, *lines):
+                said.extend(lines)
+
+            def ask(self, *lines):
+                said.extend(lines)
+                return answer
+
+        old = connect.run_session
+        connect.run_session = fake_run_session
+        try:
+            result = connect.ssh_flow(cfg, "sw1", "10.0.0.1", "timmy", "secret",
+                                      FakeNotes(), lambda r: None)
+        finally:
+            connect.run_session = old
+        return tries, said, result
+
+    def test_ask_then_yes_connects_with_plain_ssh(self):
+        tries, said, result = self.flow("ask", answer=b"y")
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(tries[0][:2], ["ct", "ssh"])
+        self.assertEqual(tries[1][0], "ssh")
+        self.assertTrue(any("ct could not be run" in line for line in said), said)
+        self.assertEqual(connect.attempt_outcome(result),
+                         ("ok", "connected with plain ssh - ct could not be run"))
+
+    def test_ask_then_no_leaves_it_alone(self):
+        tries, said, result = self.flow("ask", answer=b"n")
+        self.assertEqual(len(tries), 1)                      # never ran anything else
+        self.assertEqual(connect.attempt_outcome(result)[0], "failed")
+
+    def test_yes_does_not_ask(self):
+        tries, said, _ = self.flow("yes")
+        self.assertEqual(len(tries), 2)
+        self.assertTrue(any("connecting with plain ssh" in line for line in said), said)
+        self.assertFalse(any("[y/N]" in line for line in said), said)
+
+    def test_no_never_falls_back(self):
+        tries, _, result = self.flow("no")
+        self.assertEqual(len(tries), 1)
+        self.assertEqual(connect.attempt_outcome(result)[0], "failed")
+
+    def test_a_failed_connection_is_never_retried_whatever_the_setting(self):
+        """ssh_fallback = yes must not turn a refused password into a second attempt."""
+        for fallback in ("ask", "yes"):
+            tries, _, _ = self.flow(fallback, exit_code=255,
+                                    last_line="Permission denied (publickey,keyboard-interactive).")
+            self.assertEqual(len(tries), 1, fallback)
+
+
 if __name__ == "__main__":
     unittest.main()

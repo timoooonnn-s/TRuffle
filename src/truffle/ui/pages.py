@@ -10,6 +10,7 @@ from ..console import ConsoleLogin
 from ..credentials import minutes_text
 from ..inventory import data_age, days_ago
 from ..logs import keep_text
+from ..results import SSH_FAILED
 from ..tmux import MAX_PANES, back_key
 from .theme import BANNER
 
@@ -106,8 +107,12 @@ def details_lines(th, dev, results, last_connected, width):
         values.append(("From", "your own devices (^N changes or forgets it)" if dev.origin == "saved"
                        else "typed in the search - not in the list (^N saves it)"))
     values += [("Ping", result("ping")), ("SSH (last try)", result("ssh"))]
+    # The same field carries the reason a login worked a different way than truffle.conf
+    # says - plain ssh after the wrapper could not be run (D61) - so the label follows the
+    # state instead of calling a successful login a failure.
+    label = "why it failed" if results.get("ssh", dev.host) == SSH_FAILED else "note"
     for i, line in enumerate(textwrap.wrap(results.why("ssh", dev.host), max(20, width - 24))[:4]):
-        values.append(("why it failed" if i == 0 else "", line))
+        values.append((label if i == 0 else "", line))
     values += [("Last connected", when(last_connected) if last_connected else "never")]
     label_w = max(len(k) for k, _ in values)
     return [[(k.ljust(label_w), th.head), ("   ", th.text), (v, th.text)] for k, v in values]

@@ -49,6 +49,22 @@
 #ssh_command = ssh
 #ssh_options =
 
+# What to do when `ssh_command` cannot be RUN at all - not on this host's PATH, not
+# executable, or a shebang whose interpreter is gone (a wrapper like chromaterm's `ct` is
+# pip-installed, so that is how it goes missing: another jump host, a deleted venv).
+# TRuffle then connects with the plain `ssh` it uses by default; with `ct` that costs you
+# the colours and nothing else, and your ssh_options are kept either way.
+#   ask   say which program failed and ask before going without it (the default)
+#   yes   go ahead and say so - one tmux pane per device means not answering it 9 times
+#   no    never; the attempt just fails
+# It is NOT a retry for a connection that failed: a refused password is never tried a
+# second time (that is what account lockouts are made of), nor is a time-out, a changed
+# host key, a dropped session, or a connect you stopped with Ctrl-C. Only a program that
+# never ran. A login that went this way is recorded, so `details` and the CSV export say
+# "connected with plain ssh" instead of quietly looking like any other login.
+# `truffle --check` reports a missing wrapper as a warning while this is on, not an error.
+#ssh_fallback = ask
+
 # Seconds to wait for a device to answer the ssh connection.
 #connect_timeout = 10
 

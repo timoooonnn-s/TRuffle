@@ -110,6 +110,20 @@ class TestSshCommand(TempDir):
             self.cfg('ssh_command = "ct ssh')                           # an unclosed quote is an error
 
 
+class TestSshFallback(TempDir):
+    """D61: plain ssh when `ssh_command` cannot be run at all."""
+
+    def test_three_values_with_ask_as_the_default(self):
+        self.assertEqual(config.load_config(args()).ssh_fallback, "ask")
+        for body, want in (("ssh_fallback = yes\n", "yes"), ("ssh_fallback = on\n", "yes"),
+                           ("ssh_fallback = no\n", "no"), ("ssh_fallback = off\n", "no"),
+                           ("ssh_fallback = ask\n", "ask"), ("", "ask")):
+            cfg = config.load_config(args(config=self.write("f.conf", "[truffle]\n" + body)))
+            self.assertEqual(cfg.ssh_fallback, want, body)
+        with self.assertRaises(config.ConfigError):
+            config.load_config(args(config=self.write("f.conf", "[truffle]\nssh_fallback = maybe\n")))
+
+
 class TestTmuxPanes(TempDir):
     """The two options that decide what a pane keeps and who owns the mouse."""
 

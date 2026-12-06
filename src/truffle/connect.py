@@ -8,7 +8,7 @@ import time
 from .console import MODE_TEXT, SERVER_MODE_TEXT, ConsoleLogin
 from .logs import open_session_log, write_debug_report
 from .results import SSH_FAILED, SSH_OK
-from .session import SSH_FAILURE, build_ssh_argv, run_session
+from .session import PLAIN_SSH, SSH_FAILURE, build_ssh_argv, run_session, wrapper_could_not_run
 from .terminal import write
 
 
@@ -31,10 +31,14 @@ def ssh_failure_reason(result):
 
 def attempt_outcome(result):
     """(state, reason) of one ssh attempt for the SSH column.  A refused password and a
-    changed host key are failures too: you did not get in."""
+    changed host key are failures too: you did not get in.
+
+    An attempt that got in WITHOUT the configured wrapper keeps a reason as well (D61):
+    otherwise the only trace of having connected a different way than truffle.conf says
+    would be a line on a screen that is already gone."""
     if result.failed or result.hostkey_changed or result.auth_failed:
         return SSH_FAILED, ssh_failure_reason(result)
-    return SSH_OK, ""
+    return SSH_OK, result.without_wrapper
 
 
 def record_attempt(store, results, host, key, result):
@@ -66,9 +70,10 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
     """Connect, offering to replace a changed host key; returns the last SessionResult.
     record(result) runs after every attempt BEFORE any question - a pane killed while it
     waits must not lose it (D45).  console: makes a fresh ConsoleLogin per attempt."""
-    key_removed = False
+    key_removed, command = False, None
+    wrapper = os.path.basename(cfg.ssh_command[0])
     while True:
-        argv = build_ssh_argv(cfg, user, host, inject_password=bool(password))
+        argv = build_ssh_argv(cfg, user, host, inject_password=bool(password), command=command)
         login = console() if console else None
         if login is None:
             notes.say("Connecting to %s (%s) as %s" % (name, host, user),
@@ -92,11 +97,28 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
             if log is not None:
                 log.close()
         result.log_path = log.path if log is not None else None
+        if command is not None:          # recorded, so `details` and the export say so too
+            result.without_wrapper = "connected with plain ssh - %s could not be run" % wrapper
         if cfg.debug:
             error = write_debug_report(cfg, name, host, argv, password, result)
             if error:
                 notes.say(error)
         record(result)
+        if command is None and cfg.ssh_fallback != "no" and wrapper_could_not_run(argv, result):
+            # ssh_command could not be RUN - chromaterm missing from this host's PATH, a
+            # dead venv, a bad shebang.  Nothing reached the device, so the plain ssh
+            # TRuffle uses by default is a safe second try, and for `ct` it costs only the
+            # colours (D61).  Never for a connection that failed: see wrapper_could_not_run.
+            if cfg.ssh_fallback == "yes":
+                notes.say("%s could not be run - connecting with plain ssh instead" % wrapper)
+            else:
+                answer = notes.ask("%s could not be run: %s" % (wrapper, result.last_line[:120]),
+                                   "It is not on this host's PATH, or not executable.",
+                                   "Connect to %s (%s) with plain ssh instead? [y/N] " % (name, host))
+                if answer not in (b"y", b"Y"):
+                    return result
+            command = PLAIN_SSH
+            continue
         if not result.hostkey_changed or result.auth_failed:
             return result
         known_hosts = result.known_hosts or os.path.join(os.path.expanduser("~"), ".ssh", "known_hosts")

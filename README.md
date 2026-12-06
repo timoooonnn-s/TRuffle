@@ -773,6 +773,41 @@ TRuffle reads these files in order, and later ones win:
 
 `--debug` writes to `debug.log` in the state directory; `truffle --check` and `truffle --logs` print that path.
 
+### A wrapper in front of ssh (`ct`, chromaterm)
+
+`ssh_command` may be a program that runs ssh for you — the common one is
+[chromaterm](https://github.com/tunnelsup/chromaterm), which colours a session's output:
+
+```ini
+ssh_command = ct ssh          # same as: ssh_command = "ct ssh"
+```
+
+Both options are split into words like a shell would, and quotes around the whole value mean the same as
+none (that was not true before 2.2.1). A wrapper that runs ssh on a terminal of its own — chromaterm does —
+is recognised, so the password is still typed once and the SSH column still knows a session started.
+
+**If the wrapper is not there, TRuffle connects without it.** chromaterm is installed with `pip`, so the
+way it breaks in practice is being absent from *this* host's PATH, or sitting in a venv that is gone. When
+the program cannot be run at all, TRuffle asks and then connects with the plain `ssh` it uses by default —
+with `ct` that costs the colours and nothing else, and your `ssh_options` are kept either way:
+
+```
+ct could not be run: TRuffle: cannot run ct: [Errno 2] No such file or directory
+It is not on this host's PATH, or not executable.
+Connect to ab-12-s34-w4 (10.1.2.3) with plain ssh instead? [y/N]
+```
+
+`ssh_fallback = yes` skips the question (worth it when nine tmux panes would each ask it), `no` switches
+the fallback off. A login that went this way is recorded as such, so `details` and the
+[export](#export) show *"connected with plain ssh"* rather than looking like any other login, and
+`truffle --check` reports the missing wrapper as a warning instead of an error.
+
+**It is not a retry for a connection that failed.** A refused password is never tried a second time — that
+is how account lockouts happen, and TRuffle passes `NumberOfPasswordPrompts=1` precisely to avoid them.
+Neither is a time-out, a changed host key, a session that started and then dropped, or a connect you
+stopped with `Ctrl-C`. Only a program that never ran. A wrapper that *starts* and then fails on its own
+(a broken `~/.chromaterm.yml`, say) is its own error and is left alone as well.
+
 ## Team setup
 
 No system-wide install is needed. Put the TRuffle directory where your colleagues can read it, e.g.
@@ -925,7 +960,8 @@ A second TRuffle window of yours that logs at the same time shows up in the list
 | `no 'IP' column` although the header has one | A `#` comment line above the header with a `,` in it - the delimiter was guessed from it. Fixed in 2.6; before that, move the comment below the header line |
 | The top bar says `list 43d old` | Nobody has re-exported the device list for that long - see [how old the list is](#how-old-the-list-is). `data_max_age_days = 0` in `truffle.conf` switches the note off |
 | Terminal server: a row is not recognised | Its name doesn't match `console_hosts` (default `*-*-ts?-*`). `truffle --check` counts the terminal servers it found |
-| `ssh : NOT FOUND` in `truffle --check` with a wrapper like `ssh_command = ct ssh` | The wrapper is not on the `PATH` of the server - give its full path (`ssh_command = /usr/local/bin/ct ssh`). With or without quotes around the value works the same since 2.2.1 |
+| `ssh : NOT FOUND` in `truffle --check` with a wrapper like `ssh_command = ct ssh` | The wrapper is not on the `PATH` of the server - give its full path (`ssh_command = /usr/local/bin/ct ssh`). With or without quotes around the value works the same since 2.2.1. TRuffle now [connects without it](#a-wrapper-in-front-of-ssh-ct-chromaterm) rather than failing, so `--check` calls this a warning |
+| `ct could not be run` before every login | chromaterm is missing from this host (another jump host, a deleted venv). Answering `y` connects without the colours; `ssh_fallback = yes` stops it asking, and fixing the `PATH` or giving `ssh_command` the full path stops the message |
 | With a wrapper (`ssh_command = ct ssh`): `Ctrl-C` on a connect that hangs showed `ok` in the SSH column | Fixed in 2.6. The wrapper exits `0` when the ssh inside it is interrupted, and that `0` was read as a clean session. It is recorded as `failed` / *cancelled while connecting* now |
 | With a wrapper (`ssh_command = ct ssh`) the password is not typed in, Enter gives `Permission denied` | Fixed in 2.2.1: the wrapper runs ssh on a terminal of its own, which before looked like a finished login. If it still happens, connect once with `truffle --debug` and look at the [debug log](#debug-log) |
 | Login works with plain ssh but not in TRuffle | Start with `truffle --debug`, try again, and look at the [debug log](#debug-log) |

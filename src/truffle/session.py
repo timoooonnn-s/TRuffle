@@ -26,6 +26,11 @@ SSH_FAILURE = re.compile(r"Permission denied|Connection (timed out|refused|reset
                          r"not responding|Broken pipe|cannot run", re.IGNORECASE)
 ANSI_ESCAPES = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]|\x1b[=>78]|\r")
 INTERRUPT_KEYS = (b"\x03", b"\x1c")           # Ctrl-C, Ctrl-\: "stop this connect"
+# What the child writes when exec fails - the ONE sign that the configured command never
+# ran at all.  _spawn writes it and wrapper_could_not_run reads it: a constant, so the two
+# cannot drift apart (D61).
+CANNOT_RUN = "TRuffle: cannot run "
+PLAIN_SSH = ["ssh"]            # the ssh TRuffle uses when nothing is configured
 TICK = 0.2                     # the relay wakes at least this often (window size, console steps)
 
 
@@ -63,9 +68,11 @@ def is_password_prompt(line):
     return PASSWORD_PROMPT.search(line) is not None and "passphrase" not in line.lower()
 
 
-def build_ssh_argv(cfg, user, host, inject_password):
+def build_ssh_argv(cfg, user, host, inject_password, command=None):
+    """command: overrides cfg.ssh_command - PLAIN_SSH for the fallback (D61).  ssh_options
+    stay either way: they are ssh's own options, nothing to do with the wrapper."""
     # ssh uses the FIRST value it sees for an option: user options go first so they win.
-    argv = list(cfg.ssh_command) + list(cfg.ssh_options)
+    argv = list(command or cfg.ssh_command) + list(cfg.ssh_options)
     argv += ["-o", "StrictHostKeyChecking=accept-new",
              "-o", "ConnectTimeout=%d" % cfg.connect_timeout,
              "-o", "ServerAliveInterval=15",
@@ -100,6 +107,7 @@ class SessionResult(object):
         self.interrupt_typed = False  # you pressed Ctrl-C / Ctrl-\ before it was logged in
         self.switch_refused = False  # console: the device behind the terminal server said no
         self.log_path = None         # the session log of this connection, if one was written
+        self.without_wrapper = ""    # why this attempt ran plain ssh instead of ssh_command (D61)
 
     @property
     def cancelled(self):
@@ -229,7 +237,7 @@ def _spawn(argv, winsize):
             os.execvp(argv[0], argv)
         except BaseException as e:
             try:
-                os.write(2, ("TRuffle: cannot run %s: %s\r\n" % (argv[0], e)).encode())
+                os.write(2, ("%s%s: %s\r\n" % (CANNOT_RUN, argv[0], e)).encode())
             except Exception:
                 pass
         os._exit(127)
@@ -237,8 +245,39 @@ def _spawn(argv, winsize):
 
 
 def is_wrapper(argv):
-    """ssh_command is not ssh itself but a program in front of it (`ct ssh`, D52)."""
+    """ssh_command is not ssh itself but a program in front of it (`ct ssh`, D52).
+
+    Asked about RELAYING: a wrapper may run ssh on a terminal of its own, and then raw mode
+    says nothing about a session having started (D53).  Not the same question as
+    not_plain_ssh below - `/opt/my tools/ssh` is a real ssh, just not the one on the PATH."""
     return os.path.basename(argv[0]) != "ssh"
+
+
+def not_plain_ssh(command):
+    """Is anything configured in front of, or in place of, the `ssh` on the PATH?
+
+    Asked about the FALLBACK (D61): there is something to fall back FROM.  Covers the
+    wrapper (`ct ssh`) and an ssh at a path of its own, both of which can be missing on a
+    host where plain `ssh` is there all along."""
+    return list(command) != PLAIN_SSH
+
+
+def wrapper_could_not_run(argv, result):
+    """Did the configured command fail to RUN at all - as opposed to failing to connect?
+
+    True only for exec failing in the child: not found, not executable, or a shebang that
+    names an interpreter that is not there.  `ct` (chromaterm) is pip-installed, so this is
+    how it breaks in the field: it is missing from the PATH of a jump host, or its venv is
+    gone.  Nothing reached the device and no password was sent, which is what makes falling
+    back to plain ssh safe here and nowhere else (D61).
+
+    Deliberately NOT true for: a refused password (the wrapper plainly worked, and a second
+    attempt risks the lockout NumberOfPasswordPrompts=1 exists to prevent), Ctrl-C (you
+    said stop), a timeout (that is the device or the route), or a session that started and
+    then died (the wrapper did its job)."""
+    return (not_plain_ssh(argv[:1]) and result.exit_code == 127
+            and result.last_line.startswith(CANNOT_RUN) and not result.started
+            and not result.password_sent)
 
 
 def started_text(text):

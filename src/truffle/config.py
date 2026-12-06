@@ -32,6 +32,7 @@ DEFAULTS = {
     "user": "",
     "manual_user": "",
     "ssh_command": "ssh",
+    "ssh_fallback": "ask",
     "ssh_options": "",
     "connect_timeout": "10",
     "session_log": "no",
@@ -52,6 +53,7 @@ DEFAULTS = {
 PATH_OPTIONS = ("data", "log_dir", "state_dir")       # relative = relative to the file that set it
 CHARSET_SETTINGS = ("auto", "unicode", "ascii")
 MOUSE_SETTINGS = ("keep", "yes", "no")        # tmux_mouse: inherit / on / off
+FALLBACK_SETTINGS = ("ask", "yes", "no")     # ssh_fallback: ask / go ahead / never (D61)
 
 
 class ConfigError(Exception):
@@ -68,6 +70,7 @@ class Config:
     columns: list               # [(CSV header, table label)]
     user: str
     ssh_command: list
+    ssh_fallback: str           # ask / yes / no - plain ssh when ssh_command cannot be run
     ssh_options: list
     connect_timeout: int
     session_log: bool
@@ -246,6 +249,15 @@ def load_config(args):
         tmux_mouse = "no"
     if tmux_mouse not in MOUSE_SETTINGS:
         raise ConfigError("tmux_mouse: use keep, yes or no")
+    # yes/no would do, but "ask" is the point: a wrapper that cannot be run is worth one
+    # keystroke, and in a tmux pane per device "yes" saves answering it nine times (D61).
+    ssh_fallback = (raw["ssh_fallback"] or "ask").strip().lower()
+    if ssh_fallback in ("1", "true", "on"):
+        ssh_fallback = "yes"
+    elif ssh_fallback in ("0", "false", "off"):
+        ssh_fallback = "no"
+    if ssh_fallback not in FALLBACK_SETTINGS:
+        raise ConfigError("ssh_fallback: use ask, yes or no")
     console_login = raw["console_login"] or DEFAULTS["console_login"]
     if "{port}" not in console_login or re.search(r"\{(?!user\}|port\})", console_login):
         raise ConfigError("console_login: use {user} and {port}, e.g. {user}:{port}")
@@ -257,6 +269,7 @@ def load_config(args):
         columns=parse_columns(raw["columns"]),
         user=user,
         ssh_command=ssh_command,
+        ssh_fallback=ssh_fallback,
         ssh_options=ssh_options,
         connect_timeout=parse_int(raw["connect_timeout"], "connect_timeout", 1, 300),
         session_log=args.log or parse_bool(raw["session_log"], "session_log"),

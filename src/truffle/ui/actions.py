@@ -11,6 +11,7 @@ from ..console import ConsoleLogin, console_user, lines_text
 from ..credentials import join_words, minutes_text
 from ..handover import Handover
 from ..logs import log_note
+from ..results import SSH_FAILED
 from ..terminal import which
 from ..tmux import MAX_PANES, TMUX_ERRORS, PaneTarget, back_key, enter_session, open_panes
 from .dialogs import console_dialog, login_dialog
@@ -192,8 +193,12 @@ class Actions(object):
                          % dev.name, error=True, seconds=20)
         elif result.hostkey_changed:
             self.message("%s: %s" % (dev.name, reason), error=True, seconds=15)
-        elif reason:
+        elif reason and self.results.get("ssh", dev.host) == SSH_FAILED:
             self.message("%s: ssh failed - %s" % (label, reason), error=True, seconds=10)
+        elif reason:
+            # A reason on a login that WORKED: you got in without the wrapper (D61).  Worth
+            # saying, and not in red - "ssh failed - connected with plain ssh" would be a lie.
+            self.message("%s: %s" % (label, reason), seconds=12)
         elif result.switch_refused:
             self.message("%s: the device refused the %s login, so you logged in by hand - "
                          "the password is kept%s" % (label, mode, log_note(result)), seconds=12)
