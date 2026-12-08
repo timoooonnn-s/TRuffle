@@ -8,7 +8,6 @@ SSH_OK, SSH_FAILED = "ok", "failed"
 STATUS_COLUMNS = [("Ping", 10, "ping"), ("SSH", 12, "ssh")]
 KINDS = [kind for _, _, kind in STATUS_COLUMNS]
 CHECKED_STATES = (PING_UP, PING_DOWN, SSH_OK, SSH_FAILED)       # results worth keeping ("wait" is not)
-STATUS_RANK = {PING_DOWN: 0, SSH_FAILED: 0, PING_UP: 2, SSH_OK: 2, WAIT: 3}     # problems sort first
 # A result this old is shown faded: "down" from three days ago says little about today.
 STALE_SECONDS = 24 * 3600
 

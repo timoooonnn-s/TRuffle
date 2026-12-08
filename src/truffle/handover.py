@@ -53,12 +53,17 @@ def parent_pid(pid):
 
 class Handover(object):
     """A ticket is answered once: our uid, the process tmux started for it, younger than
-    TICKET_LIFETIME.  A console pane's ticket also carries the login for the switch behind
-    the terminal server (D51) - only that ticket, never an ssh pane's."""
+    TICKET_LIFETIME.  A console pane's ticket also carries the login for the device behind
+    the terminal server (D51) - only that ticket, never an ssh pane's - and, when the
+    terminal server takes its local account, that one in place of yours (D54).  A saved
+    device set to the local account gets that in place of yours, one set to manual only
+    its user (D56)."""
 
-    def __init__(self, credentials, switch_credentials=None):
+    def __init__(self, credentials, switch_credentials=None, server_credentials=None, local_credentials=None):
         self.credentials = credentials        # callable -> (user, password or None)
         self.switch_credentials = switch_credentials    # callable -> (user or None, password or None)
+        self.server_credentials = server_credentials    # callable -> (user, password or None), or None
+        self.local_credentials = local_credentials      # callable -> (user or None, password or None)
         self.dir = tempfile.mkdtemp(prefix="truffle-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
         self.path = os.path.join(self.dir, "handover.sock")
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -74,13 +79,14 @@ class Handover(object):
         self.closed = False
         threading.Thread(target=self._serve, daemon=True).start()
 
-    def issue(self, host, switch=False):
+    def issue(self, host, switch=False, login="radius", user=None):
         """A ticket for one pane.  bind() must follow once tmux reports the pane's pid.
-        switch: a console pane - its answer includes the switch login."""
+        switch: a console pane - its answer includes the device login.  login: the
+        device's (DEVICE_LOGINS) - "local" gets the local account, "manual" only `user`."""
         ticket = secrets.token_hex(16)
         with self.lock:
             self.tickets[ticket] = {"host": host, "pid": None, "created": time.time(), "fetched": False,
-                                    "switch": switch}
+                                    "switch": switch, "login": login, "user": user}
         return ticket
 
     def bind(self, ticket, pid):
@@ -129,17 +135,32 @@ class Handover(object):
                 return "ERR already used"
             if time.time() - entry["created"] > TICKET_LIFETIME:
                 return "ERR ticket expired"
-            expected, host, switch = entry["pid"], entry["host"], entry["switch"]
-        # An unbound ticket is refused, never waited for (D29).  Outside the lock: the
-        # parent lookup runs `ps` on macOS.
-        if pid != expected and parent_pid(pid) != expected:    # ps only when it is needed
+            expected, host, switch, kind = entry["pid"], entry["host"], entry["switch"], entry["login"]
+            manual_user = entry["user"]
+        # An unbound ticket is refused, never waited for (D29) - and refused BEFORE the
+        # pid check: with no pid reported yet `expected` is None, and a parent lookup that
+        # fails returns None too, so `None != None` let the check pass and handed the login
+        # to a process tmux never started (a same-user process that connects, forks and
+        # exits).  Outside the lock: the parent lookup runs `ps` on macOS.
+        if expected is None:
+            return self._refuse("ticket for %s is not bound to a pane yet" % host, "ERR unbound ticket")
+        if pid is None or (pid != expected and parent_pid(pid) != expected):   # ps only when needed
             return self._refuse("pid %s is not the pane for %s" % (pid, host), "ERR wrong process")
         with self.lock:
             entry = self.tickets.get(ticket)
             if entry is None or entry["fetched"]:     # checked again: single use must be exact
                 return "ERR already used"
             entry["fetched"] = True
-        user, password = self.credentials()
+        if switch and self.server_credentials is not None:
+            user, password = self.server_credentials()
+        elif kind == "local":
+            user, password = self.local_credentials() if self.local_credentials else (None, None)
+        elif kind == "manual":
+            user, password = manual_user, None        # you type the password in the pane
+        else:
+            user, password = self.credentials()
+        if user is None:                      # nothing for this pane: it asks for the password
+            return "ERR no login"
         login = {"user": user, "password": password or ""}
         if switch and self.switch_credentials is not None:
             switch_user, switch_password = self.switch_credentials()

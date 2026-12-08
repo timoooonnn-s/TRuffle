@@ -1,5 +1,5 @@
 """The system ssh in a pseudo-terminal (D3): TRuffle types the password once, relays
-every byte and reports what happened.  No curses, no switch list here."""
+every byte and reports what happened.  No curses, no device list here."""
 
 import codecs
 import errno
@@ -11,6 +11,7 @@ import select
 import signal
 import sys
 import termios
+import threading
 import time
 import tty
 import warnings
@@ -25,6 +26,12 @@ SSH_FAILURE = re.compile(r"Permission denied|Connection (timed out|refused|reset
                          r"Host key verification failed|no matching|Too many authentication failures|"
                          r"not responding|Broken pipe|cannot run", re.IGNORECASE)
 ANSI_ESCAPES = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]|\x1b[=>78]|\r")
+INTERRUPT_KEYS = (b"\x03", b"\x1c")           # Ctrl-C, Ctrl-\: "stop this connect"
+# What the child writes when exec fails - the ONE sign that the configured command never
+# ran at all.  _spawn writes it and wrapper_could_not_run reads it: a constant, so the two
+# cannot drift apart (D61).
+CANNOT_RUN = "TRuffle: cannot run "
+PLAIN_SSH = ["ssh"]            # the ssh TRuffle uses when nothing is configured
 TICK = 0.2                     # the relay wakes at least this often (window size, console steps)
 
 
@@ -62,9 +69,11 @@ def is_password_prompt(line):
     return PASSWORD_PROMPT.search(line) is not None and "passphrase" not in line.lower()
 
 
-def build_ssh_argv(cfg, user, host, inject_password):
+def build_ssh_argv(cfg, user, host, inject_password, command=None):
+    """command: overrides cfg.ssh_command - PLAIN_SSH for the fallback (D61).  ssh_options
+    stay either way: they are ssh's own options, nothing to do with the wrapper."""
     # ssh uses the FIRST value it sees for an option: user options go first so they win.
-    argv = list(cfg.ssh_command) + list(cfg.ssh_options)
+    argv = list(command or cfg.ssh_command) + list(cfg.ssh_options)
     argv += ["-o", "StrictHostKeyChecking=accept-new",
              "-o", "ConnectTimeout=%d" % cfg.connect_timeout,
              "-o", "ServerAliveInterval=15",
@@ -96,21 +105,39 @@ class SessionResult(object):
         self.events = []             # what happened around the login, for --debug
         self.pre_login = ""          # output before your first keystroke (no secrets)
         self.console_closed = False  # console: you pressed Ctrl-Q
-        self.switch_refused = False  # console: the switch behind the terminal server said no
+        self.interrupt_typed = False  # you pressed Ctrl-C / Ctrl-\ before it was logged in
+        self.switch_refused = False  # console: the device behind the terminal server said no
         self.log_path = None         # the session log of this connection, if one was written
+        self.without_wrapper = ""    # why this attempt ran plain ssh instead of ssh_command (D61)
 
     @property
     def cancelled(self):
-        """You stopped ssh (Ctrl-C, Ctrl-\\) before it was logged in."""
-        return not self.started and self.signal in (signal.SIGINT, signal.SIGQUIT)
+        """You stopped ssh before it was logged in - Ctrl-C, Ctrl-\\, or Ctrl-Q in a console
+        session.  None of them says anything about the device.  The KEYSTROKE counts, not
+        only the signal: a wrapper that relays ssh (D53) may swallow the interrupt and exit
+        0 itself, and that 0 is about the wrapper, not about the device."""
+        return not self.started and (self.console_closed or self.interrupt_typed
+                                     or self.signal in (signal.SIGINT, signal.SIGQUIT))
 
     @property
     def failed(self):
-        """ssh did not get in, or the session died.  Exit 255 is also a normal logout on
-        many switches (D9), so only a session that STARTED can be one (D45)."""
+        """ssh did not get in, or the session died.
+
+        A session that never STARTED is never `ok` - not on any exit code (D44 #1, D45).
+        Exit 0 used to say "fine" before anything else was asked, and through a wrapper that
+        relays ssh (D53) that is exactly what a cancelled connect looks like: the wrapper's
+        ssh is killed, the wrapper itself exits 0 (user's field report: Ctrl-C on a connect
+        that was going nowhere came out as `ok`).  Whatever the exit code says then, TRuffle
+        never saw a session, so it knows nothing about the device.
+
+        Once a session HAS started: exit 0 is a logout, exit 255 is a normal logout on many
+        devices (D9), Ctrl-Q is one in a console session, and only ssh's own failure wording
+        in the last line still makes it a failure."""
+        if not self.started:
+            return True
         if self.exit_code == 0 or self.console_closed:
             return False
-        return not self.started or SSH_FAILURE.search(self.last_line) is not None
+        return SSH_FAILURE.search(self.last_line) is not None
 
     @property
     def prompt_missed(self):
@@ -211,19 +238,70 @@ def _spawn(argv, winsize):
             os.execvp(argv[0], argv)
         except BaseException as e:
             try:
-                os.write(2, ("TRuffle: cannot run %s: %s\r\n" % (argv[0], e)).encode())
+                os.write(2, ("%s%s: %s\r\n" % (CANNOT_RUN, argv[0], e)).encode())
             except Exception:
                 pass
         os._exit(127)
     return pid, master
 
 
-def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=None):
+def is_wrapper(argv):
+    """ssh_command is not ssh itself but a program in front of it (`ct ssh`, D52).
+
+    Asked about RELAYING: a wrapper may run ssh on a terminal of its own, and then raw mode
+    says nothing about a session having started (D53).  Not the same question as
+    not_plain_ssh below - `/opt/my tools/ssh` is a real ssh, just not the one on the PATH."""
+    return os.path.basename(argv[0]) != "ssh"
+
+
+def not_plain_ssh(command):
+    """Is anything configured in front of, or in place of, the `ssh` on the PATH?
+
+    Asked about the FALLBACK (D61): there is something to fall back FROM.  Covers the
+    wrapper (`ct ssh`) and an ssh at a path of its own, both of which can be missing on a
+    host where plain `ssh` is there all along."""
+    return list(command) != PLAIN_SSH
+
+
+def wrapper_could_not_run(argv, result):
+    """Did the configured command fail to RUN at all - as opposed to failing to connect?
+
+    True only for exec failing in the child: not found, not executable, or a shebang that
+    names an interpreter that is not there.  `ct` (chromaterm) is pip-installed, so this is
+    how it breaks in the field: it is missing from the PATH of a jump host, or its venv is
+    gone.  Nothing reached the device and no password was sent, which is what makes falling
+    back to plain ssh safe here and nowhere else (D61).
+
+    Deliberately NOT true for: a refused password (the wrapper plainly worked, and a second
+    attempt risks the lockout NumberOfPasswordPrompts=1 exists to prevent), Ctrl-C (you
+    said stop), a timeout (that is the device or the route), or a session that started and
+    then died (the wrapper did its job)."""
+    return (not_plain_ssh(argv[:1]) and result.exit_code == 127
+            and result.last_line.startswith(CANNOT_RUN) and not result.started
+            and not result.password_sent)
+
+
+def started_text(text):
+    """Output that shows a relayed login got past ssh: a whole line that is neither a
+    password prompt nor one of ssh's failures (D53)."""
+    lines = clean_output(text).split("\n")[:-1]      # the last one is not complete yet
+    return any(line.strip() and not is_password_prompt(line) and not SSH_FAILURE.search(line)
+               for line in lines)
+
+
+def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=None, on_start=None):
     """Run argv (ssh) on a pty connected to our terminal and return a SessionResult.
     The password is typed once, at the first prompt, unless you typed first; a second
     prompt aborts (D3).  console: a ConsoleLogin for a terminal server; its EXIT_KEY ends
     the session.  The window size is polled, never via SIGWINCH - that would remove
-    ncurses' own handler for good (D45)."""
+    ncurses' own handler for good (D45).
+
+    A wrapper that runs ssh on a terminal of its own (D53) switches ours to raw mode
+    before ssh has even asked for the password.  Raw mode then says nothing: the session
+    counts as started at the first line after the login that is not ssh's.
+
+    on_start: called once, in a thread of its own, as soon as the session has started -
+    a tmux pane uses it to say it is logged in (synchronized panes wait for all of them)."""
     in_fd = sys.stdin.fileno() if in_fd is None else in_fd
     out_fd = sys.stdout.fileno() if out_fd is None else out_fd
     result = SessionResult()
@@ -247,8 +325,14 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
         pass
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     strip = EscapeStripper()
+    # Can the output still show that a session started (D53)?  Not after you took over
+    # blindly - into a connect that had asked you nothing - and not after you asked for it
+    # to stop: your own keystrokes come back in the output, and a bare "^C" echoed back read
+    # as "a line that is not ssh's" turned a cancelled connect into a login that worked.
+    output_can_start = True
     armed = bool(password)       # watching for the password prompt
-    tail = captured = before_input = ""
+    wrapper, relayed = is_wrapper(argv), False
+    tail = captured = before_input = after_login = ""
     wait_status = None
     try:
         while True:
@@ -261,9 +345,21 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
                     fcntl.ioctl(master, termios.TIOCSWINSZ, size)
                 except OSError:
                     pass
-            if not result.started and _in_raw_mode(master):
-                result.started = True
-                result.events.append("ssh switched the terminal to raw mode -> session started")
+            if not result.started and not relayed and _in_raw_mode(master):
+                # Whether the wrapper relays ssh has nothing to do with whether WE hold a
+                # password: with a manual login (D56) `armed` is false, and raw mode alone
+                # then counted as a session start before the connect had even happened.
+                if wrapper and not result.prompt_seen:
+                    relayed = True
+                    result.events.append("%s switched the terminal to raw mode before any password "
+                                         "prompt -> it relays ssh, session start taken from the output"
+                                         % os.path.basename(argv[0]))
+                else:
+                    result.started = True
+                    result.events.append("ssh switched the terminal to raw mode -> session started")
+            if result.started and on_start is not None:
+                threading.Thread(target=on_start, daemon=True).start()     # tmux may be slow
+                on_start = None
             if master in ready:
                 try:
                     data = os.read(master, 65536)
@@ -285,7 +381,14 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
                 if not result.user_typed:
                     before_input = (before_input + text)[-16384:]
                 # Prompts are ssh's only until the session starts: a banner ending in
-                # "password:" must not abort it.  The switch's own are ConsoleLogin's.
+                # "password:" must not abort it.  The device's own are ConsoleLogin's.
+                if relayed and not result.started and output_can_start and (result.password_sent or not armed):
+                    # Not before the password went in: until then it is ssh's banner.  Before
+                    # the prompt check: the device's banner may end in "password:" (D45).
+                    after_login = (after_login + text)[-4096:]
+                    if started_text(after_login):
+                        result.started = True
+                        result.events.append("a line after the login that is not ssh's -> session started")
                 if not result.started:
                     tail = (tail + text)[-1024:]
                     prompt = last_line(tail)
@@ -307,7 +410,7 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
                             result.events.append("password typed (once)")
                             if console is not None:
                                 console.password_sent(now)
-                                text = ""            # the prompt is the terminal server's, not the switch's
+                                text = ""            # the prompt is the terminal server's, not the device's
                 if console is not None:
                     actions += console.output(text, now)
             if in_fd in ready:
@@ -331,6 +434,12 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
                     except OSError:
                         pass
                     break
+                if not result.started:
+                    if not result.prompt_seen:
+                        output_can_start = False          # you typed, nothing had asked you
+                    if any(key in data for key in INTERRUPT_KEYS):
+                        result.interrupt_typed = True     # Ctrl-C / Ctrl-\: stop this connect
+                        output_can_start = False
                 if console is not None:
                     console.typed()
                 if armed:

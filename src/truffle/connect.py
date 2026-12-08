@@ -5,10 +5,10 @@ import os
 import subprocess
 import time
 
-from .console import MODE_TEXT, ConsoleLogin
+from .console import MODE_TEXT, SERVER_MODE_TEXT, ConsoleLogin
 from .logs import open_session_log, write_debug_report
 from .results import SSH_FAILED, SSH_OK
-from .session import SSH_FAILURE, build_ssh_argv, run_session
+from .session import PLAIN_SSH, SSH_FAILURE, build_ssh_argv, run_session, wrapper_could_not_run
 from .terminal import write
 
 
@@ -31,10 +31,14 @@ def ssh_failure_reason(result):
 
 def attempt_outcome(result):
     """(state, reason) of one ssh attempt for the SSH column.  A refused password and a
-    changed host key are failures too: you did not get in."""
+    changed host key are failures too: you did not get in.
+
+    An attempt that got in WITHOUT the configured wrapper keeps a reason as well (D61):
+    otherwise the only trace of having connected a different way than truffle.conf says
+    would be a line on a screen that is already gone."""
     if result.failed or result.hostkey_changed or result.auth_failed:
         return SSH_FAILED, ssh_failure_reason(result)
-    return SSH_OK, ""
+    return SSH_OK, result.without_wrapper
 
 
 def record_attempt(store, results, host, key, result):
@@ -62,22 +66,25 @@ def remove_host_key(host, known_hosts):
     return True, output
 
 
-def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRuffle", console=None):
+def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRuffle", console=None,
+             on_start=None):
     """Connect, offering to replace a changed host key; returns the last SessionResult.
     record(result) runs after every attempt BEFORE any question - a pane killed while it
-    waits must not lose it (D45).  console: makes a fresh ConsoleLogin per attempt."""
-    key_removed = False
+    waits must not lose it (D45).  console: makes a fresh ConsoleLogin per attempt.
+    on_start: passed to run_session - called once a session has started."""
+    key_removed, command = False, None
+    wrapper = os.path.basename(cfg.ssh_command[0])
     while True:
-        argv = build_ssh_argv(cfg, user, host, inject_password=bool(password))
+        argv = build_ssh_argv(cfg, user, host, inject_password=bool(password), command=command)
         login = console() if console else None
         if login is None:
             notes.say("Connecting to %s (%s) as %s" % (name, host, user),
                       "log out to %s, ~. force-disconnects" % back)
         else:
             notes.say("Connecting to %s (%s) as %s" % (name, host, user),
-                      "terminal server: your RADIUS login (always)",
-                      "switch behind it: %s" % MODE_TEXT[login.mode],
-                      "log out of the switch FIRST, then %s to %s" % (ConsoleLogin.EXIT_NAME, back),
+                      "terminal server: %s" % SERVER_MODE_TEXT[login.server_mode],
+                      "device behind it: %s" % MODE_TEXT[login.mode],
+                      "log out of the device FIRST, then %s to %s" % (ConsoleLogin.EXIT_NAME, back),
                       "(%s while logged in leaves the console logged in for the next person)"
                       % ConsoleLogin.EXIT_NAME)
         write("\r\n\r\n")
@@ -87,16 +94,28 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
             if error:
                 notes.say(error)
         try:
-            result = run_session(argv, password, log, console=login)
+            result = run_session(argv, password, log, console=login, on_start=on_start)
         finally:
             if log is not None:
                 log.close()
         result.log_path = log.path if log is not None else None
+        if command is not None:          # recorded, so `details` and the export say so too
+            result.without_wrapper = "connected with plain ssh - %s could not be run" % wrapper
         if cfg.debug:
             error = write_debug_report(cfg, name, host, argv, password, result)
             if error:
                 notes.say(error)
         record(result)
+        if command is None and wrapper_could_not_run(argv, result):
+            # ssh_command could not be RUN - chromaterm missing from this host's PATH, a
+            # dead venv, a bad shebang.  Nothing reached the device, so the plain ssh
+            # TRuffle uses by default is a safe second try, and for `ct` it costs only the
+            # colours (D61).  Never for a connection that failed: see wrapper_could_not_run.
+            # No question any more (config review 2026-12-06): one pane per device meant
+            # answering it nine times.
+            notes.say("%s could not be run - connecting with plain ssh instead" % wrapper)
+            command = PLAIN_SSH
+            continue
         if not result.hostkey_changed or result.auth_failed:
             return result
         known_hosts = result.known_hosts or os.path.join(os.path.expanduser("~"), ".ssh", "known_hosts")
@@ -105,7 +124,7 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
                       "Please check %s by hand." % known_hosts, "Press any key to %s ..." % back)
             return result
         answer = notes.ask("The host key of %s (%s) has CHANGED." % (name, host),
-                           "Expected if the switch was replaced - otherwise do NOT continue.",
+                           "Expected if the device was replaced - otherwise do NOT continue.",
                            "Remove the old key from %s and connect again? [y/N] " % known_hosts)
         if answer not in (b"y", b"Y"):
             return result

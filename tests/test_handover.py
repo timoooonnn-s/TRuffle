@@ -59,6 +59,46 @@ class HandoverTest(unittest.TestCase):
         self.assertEqual((login["user"], login["switch_user"], login["switch_password"]),
                          ("timmy", "admin", "local123"))
 
+    def test_a_local_terminal_server_account_goes_to_console_panes_only(self):
+        """D54: a lab terminal server takes its own local account - its console panes get
+        that one as THE login, an ssh pane next to them still gets yours."""
+        h = handover.Handover(lambda: ("timmy", "secret"), lambda: ("timmy", "secret"),
+                              lambda: ("labts", "lab123"))
+        self.handovers.append(h)
+        ssh_ticket, console_ticket = h.issue("10.0.0.1"), h.issue("10.0.0.9", switch=True)
+        h.bind(ssh_ticket, os.getpid())
+        h.bind(console_ticket, os.getpid())
+        ssh_login = json.loads(self.ask(h, ssh_ticket)[3:])
+        console_login = json.loads(self.ask(h, console_ticket)[3:])
+        self.assertEqual((ssh_login["user"], ssh_login["password"]), ("timmy", "secret"))
+        self.assertEqual((console_login["user"], console_login["password"]), ("labts", "lab123"))
+        self.assertEqual(console_login["switch_user"], "timmy")
+
+    def test_local_and_manual_device_panes(self):
+        """D56: a device set to local gets the local account in place of yours, one set to
+        manual only its user - the password is typed in the pane."""
+        h = handover.Handover(lambda: ("timmy", "secret"), local_credentials=lambda: ("labadmin", "lab123"))
+        self.handovers.append(h)
+        mine, lab, manual = (h.issue("10.0.0.1"), h.issue("10.0.0.2", login="local"),
+                             h.issue("10.0.0.3", login="manual", user="admin"))
+        for t in (mine, lab, manual):
+            h.bind(t, os.getpid())
+        self.assertEqual(json.loads(self.ask(h, mine)[3:])["user"], "timmy")
+        self.assertEqual(json.loads(self.ask(h, lab)[3:]), {"user": "labadmin", "password": "lab123"})
+        self.assertEqual(json.loads(self.ask(h, manual)[3:]), {"user": "admin", "password": ""})
+        nothing = handover.Handover(lambda: ("timmy", "secret"))
+        self.handovers.append(nothing)
+        ticket = nothing.issue("10.0.0.2", login="local")
+        nothing.bind(ticket, os.getpid())
+        self.assertEqual(self.ask(nothing, ticket), "ERR no login")     # never yours instead
+
+    def test_no_login_held_for_a_pane_is_an_error_not_an_empty_user(self):
+        h = handover.Handover(lambda: (None, None))
+        self.handovers.append(h)
+        ticket = h.issue("10.0.0.1")
+        h.bind(ticket, os.getpid())
+        self.assertEqual(self.ask(h, ticket), "ERR no login")
+
     def test_manual_hands_no_switch_login(self):
         h = handover.Handover(lambda: ("timmy", "secret"), lambda: (None, None))
         self.handovers.append(h)
@@ -102,15 +142,30 @@ class HandoverTest(unittest.TestCase):
         anything running as us could keep asking."""
         h = self.make()
         start = time.time()
-        self.assertEqual(self.ask(h, h.issue("10.0.0.1")), "ERR wrong process")
+        self.assertEqual(self.ask(h, h.issue("10.0.0.1")), "ERR unbound ticket")
         self.assertLess(time.time() - start, 1.0, "an unbound ticket must be refused at once")
+
+    def test_an_unbound_ticket_is_refused_even_when_the_parent_is_unknown(self):
+        """The hole this closes: an unbound ticket has no pid, and a caller whose parent
+        cannot be looked up has none either - `None == None` passed the check and the
+        login went out.  A process that connects, forks and exits is exactly that case."""
+        h = self.make()
+        ticket = h.issue("10.0.0.1")
+        parent_pid, handover.parent_pid = handover.parent_pid, lambda pid: None
+        try:
+            self.assertEqual(self.ask(h, ticket), "ERR unbound ticket")
+        finally:
+            handover.parent_pid = parent_pid
+        self.assertTrue(any("not bound" in r for r in h.take_refusals()))
+        h.bind(ticket, os.getpid())
+        self.assertTrue(self.ask(h, ticket).startswith("OK "))      # still usable afterwards
 
     def test_a_ticket_bound_after_the_request_is_still_refused(self):
         """The pane that lost the race asks the user for the password itself.  We do NOT
         hold the request open waiting for the binding - that only widens the window."""
         h = self.make()
         ticket = h.issue("10.0.0.1")
-        self.assertEqual(self.ask(h, ticket), "ERR wrong process")
+        self.assertEqual(self.ask(h, ticket), "ERR unbound ticket")
         h.bind(ticket, os.getpid())                   # tmux reports the pid a moment later
         self.assertTrue(self.ask(h, ticket).startswith("OK "))   # a later, bound ask works
 
@@ -147,6 +202,13 @@ class HandoverTest(unittest.TestCase):
         self.assertIn("a" * 32, command)             # only the ticket, which is useless alone
         console_command = tmux.pane_command(cfg, "/tmp/x.sock", "a" * 32, "10.0.0.9", "ts1", (7, "local"))
         self.assertIn("--pane-console 7 local", console_command)      # the line and the CHOICE, no login
+        self.assertNotIn("--pane-server-login", console_command)
+        lab = tmux.pane_command(cfg, "/tmp/x.sock", "a" * 32, "10.0.0.9", "ts1", (7, "radius", "local"))
+        self.assertIn("--pane-console 7 radius --pane-server-login local", lab)
+        local = tmux.pane_command(cfg, "/tmp/x.sock", "a" * 32, "10.0.0.2", "lab-box", login="local", user="labadmin")
+        self.assertIn("--pane-login local --pane-user labadmin --pane", local)
+        self.assertNotIn("--pane-login", command)
+        self.assertNotIn("lab123", lab)
 
     def test_peer_identity_sees_this_process(self):
         """The uid / pid check is what keeps other users out - make sure it works here

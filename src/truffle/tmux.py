@@ -23,7 +23,7 @@ PANE_ENV = ("HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMUX_TMPDIR
 def tmux_run(*args):
     """Run a tmux command.  Returns its stripped output; raises RuntimeError on failure."""
     proc = subprocess.run(["tmux"] + list(args), stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip() or "tmux failed")
     return proc.stdout.decode("utf-8", "replace").strip()
@@ -82,10 +82,87 @@ def enter_session(session):
     return "" if code == 0 else "tmux attach ended with code %d" % code
 
 
+SYNC_OPTION = "@truffle-sync"            # session option: turn sync on once all panes are in
+READY_OPTION = "@truffle-in-"            # + pane number: that pane is logged in (or gave up)
+SYNC_KEY = "S"                           # Ctrl-b S toggles sync - bound only if it is free
+
+
+def tmux_output(*args):
+    """A tmux command's output, or None when it failed (an unset option, an old tmux)."""
+    try:
+        return tmux_run(*args)
+    except TMUX_ERRORS:
+        return None
+
+
+def bind_sync_key():
+    """Bind Ctrl-b S to toggle synchronized panes, unless your tmux already uses S.  Key
+    bindings belong to the whole tmux server, so an existing one is never replaced.
+    Returns the key text for the status bar."""
+    keys = tmux_output("list-keys", "-T", "prefix") or ""
+    bound = [line.split() for line in keys.splitlines()]
+    mine = next((words for words in bound if words[3:4] == [SYNC_KEY]), None)
+    if mine is None:
+        # an escaped ";" stays inside the binding - a bare one would end bind-key right there
+        tmux_try("bind-key", "-T", "prefix", SYNC_KEY, "set-window-option", "synchronize-panes", "\\;",
+                 "display-message", "sync #{?pane_synchronized,ON - typing goes to all panes,off}")
+        return "Ctrl-b %s" % SYNC_KEY
+    if "synchronize-panes" in mine:
+        return "Ctrl-b %s" % SYNC_KEY            # ours, from an earlier session
+    return "Ctrl-b :setw synchronize-panes"
+
+
+def pane_logged_in(pane):
+    """A pane is in (or has given up): mark it, and turn sync on when it was the last one.
+    Runs in the pane's own TRuffle (--pane), so no state of the main window is needed."""
+    if not pane:
+        return
+    session = tmux_output("display-message", "-p", "-t", pane, "#{session_name}")
+    if session:
+        tmux_try("set-option", "-t", session_target(session), READY_OPTION + pane.lstrip("%"), "1")
+        sync_when_all_in(session)
+
+
+def session_target(session):
+    """-t for an option or a window of exactly this session.  "=name" alone is refused
+    by set-option / show-options on tmux 3.x (they want a pane); "=name:" is one."""
+    return "=%s:" % session
+
+
+def sync_when_all_in(session):
+    """Turn synchronize-panes on when the session wants it and every pane in it is in.
+    Each pane and TRuffle itself call this; it does it once - whoever sees the last pane."""
+    target = session_target(session)
+    if tmux_output("show-options", "-v", "-t", target, SYNC_OPTION) != "on":
+        return
+    panes = (tmux_output("list-panes", "-s", "-t", target, "-F", "#{pane_id}") or "").split()
+    shown = tmux_output("show-options", "-t", target) or ""
+    ready = set(line.split()[0][len(READY_OPTION):] for line in shown.splitlines()
+                if line.startswith(READY_OPTION))
+    if panes and all(p.lstrip("%") in ready for p in panes):
+        tmux_try("set-option", "-u", "-t", target, SYNC_OPTION)      # once: Ctrl-b S stays yours
+        tmux_try("set-window-option", "-t", target, "synchronize-panes", "on")
+        tmux_try("display-message", "-t", target, "All panes logged in - sync ON: typing goes to all of them")
+
+
+def format_text(text):
+    """Text for a tmux argument that expands formats, with every '#' doubled: a CSV name
+    like 'sw #{pane_id}' would otherwise be expanded by tmux itself (D44).  Needed for
+    pipe-pane (the shell command) and for `select-pane -T` (the pane title)."""
+    return text.replace("#", "##")
+
+
 def shell_command(argv):
     """argv quoted for the shell, every '#' doubled: pipe-pane expands tmux formats before
     the shell runs, so a CSV name like 'sw #{pane_id}' was expanded (D44)."""
-    return " ".join(shlex.quote(a) for a in argv).replace("#", "##")
+    return format_text(" ".join(shlex.quote(a) for a in argv))
+
+
+def back_key():
+    """The tmux key that brings you back to TRuffle.  Started from a plain terminal that
+    is `Ctrl-b d`, which detaches the pane session.  Inside tmux, TRuffle is a session of
+    the same client, so detaching would drop the whole client: `Ctrl-b L` is the way back."""
+    return "Ctrl-b L" if os.environ.get("TMUX") else "Ctrl-b d"
 
 
 def pipe_command(path, header):
@@ -95,8 +172,11 @@ def pipe_command(path, header):
 
 
 def record_pane(cfg, pane, name, host, user):
-    """Record one pane into a new session log via pipe-pane (-o: never twice).  The
-    recorder creates the file, so a pipe that fails leaves none.  Returns an error or None."""
+    """Record one pane into a new session log via pipe-pane.  `-o` TOGGLES - it opens a
+    pipe only when the pane has none and CLOSES an existing one - so the caller must know
+    the pane has no pipe: `PaneSessions.record` checks `#{pane_pipe}` first, and a pane
+    that is just starting up has none.  The recorder creates the file, so a pipe that
+    fails leaves none.  Returns an error or None."""
     try:
         path = session_log_path(cfg, name, host)
         if not os.access(cfg.log_dir, os.W_OK):
@@ -125,10 +205,11 @@ class PaneTarget(object):
         return self.dev.name if self.line is None else "%s line %d" % (self.dev.name, self.line)
 
 
-def pane_command(cfg, socket_path, ticket, host, name, console=None):
-    """TRuffle in --pane mode: the ticket, never the password.  console: (line, login) for
-    a terminal-server line.  (new-session and split-window do not expand tmux formats, so
-    shell quoting is enough.)"""
+def pane_command(cfg, socket_path, ticket, host, name, console=None, login="radius", user=None):
+    """TRuffle in --pane mode: the ticket, never the password.  console: (line, login[,
+    server login]) for a terminal-server line; login: a saved device's (D56) and user its
+    ssh user, for when the ticket cannot be fetched.  (new-session and split-window do not
+    expand tmux formats, so shell quoting is enough.)"""
     argv = ["env"] + ["%s=%s" % (k, os.environ[k]) for k in PANE_ENV if os.environ.get(k)]
     argv += [sys.executable, LAUNCHER]
     if cfg.config_file:
@@ -141,47 +222,80 @@ def pane_command(cfg, socket_path, ticket, host, name, console=None):
         argv += ["--ascii"]              # what TRuffle shows now, Ctrl-G included
     if console:
         argv += ["--pane-console", str(console[0]), console[1]]
+        if console[2:] == ("local",):
+            argv += ["--pane-server-login", "local"]     # only for the note in the pane (D54)
+    if login != "radius":
+        argv += ["--pane-login", login]
+    if user:
+        argv += ["--pane-user", user]
     argv += ["--pane", socket_path, ticket, host, name]
     return " ".join(shlex.quote(a) for a in argv)
 
 
-def open_panes(cfg, targets, handover, mode=None):
+def open_panes(cfg, targets, handover, mode=None, server_mode="radius", local_user=None):
     """Create a tmux session with one pane per PaneTarget (a bare device is an ssh pane).
-    mode: the switch login of the console panes.  Returns the session name and
-    {pane id: target} - the pane title cannot be trusted for that, a switch can set it."""
+    mode / server_mode: the device and terminal-server login of the console panes;
+    local_user: of the local account, for saved devices that take it (D56).  Returns the session name and
+    {pane id: target} - the pane title cannot be trusted for that, a device can set it."""
     session = free_session_name()
     panes = {}
     targets = [t if isinstance(t, PaneTarget) else PaneTarget(t) for t in targets]
 
     def start(target, *where):
         dev = target.dev
-        ticket = handover.issue(dev.host, switch=target.console)
+        login = "radius" if target.console else dev.login
+        user = {"local": local_user, "manual": dev.user}.get(login)
+        ticket = handover.issue(dev.host, switch=target.console, login=login, user=user)
         command = pane_command(cfg, handover.path, ticket, dev.host, dev.name,
-                               (target.line, mode) if target.console else None)
+                               (target.line, mode, server_mode) if target.console else None, login, user)
         out = tmux_run(*(list(where) + ["-P", "-F", "#{pane_pid} #{pane_id}", command]))
         pid, _, pane_id = out.strip().partition(" ")
         handover.bind(ticket, int(pid or 0))
         panes[pane_id] = target
-        tmux_try("select-pane", "-t", pane_id, "-T", "%s (%s)" % (target.name, dev.host))
+        tmux_try("select-pane", "-t", pane_id, "-T", format_text("%s (%s)" % (target.name, dev.host)))
 
     rows, cols = terminal_size() or (24, 80)          # a detached session would default to 80x24
     try:
         start(targets[0], "new-session", "-d", "-s", session, "-x", str(cols), "-y", str(rows))
+        # How much scrollback a pane keeps is the one thing that decides whether a config
+        # dump that scrolled past is still there at all (tmux's own default is 2000 lines,
+        # and the terminal's scrollbar cannot reach any of it).  A SESSION option, so the
+        # user's other tmux sessions are untouched.  Set before the splits: tmux 3.x
+        # applies it to the pane that already exists, an older one only to later panes.
+        if cfg.tmux_history:
+            tmux_try("set-option", "-t", session, "history-limit", str(cfg.tmux_history))
         for target in targets[1:]:
             start(target, "split-window", "-t", session)
             tmux_try("select-layout", "-t", session, "tiled")
     except BaseException:
         tmux_try("kill-session", "-t", "=" + session)       # never leave half a session behind
         raise
-    tmux_try("set-window-option", "-t", session, "synchronize-panes", "off")   # never type into all
+    if os.environ.get("TMUX"):
+        # Inside tmux the client is in TRuffle's own session: with tmux's default
+        # detach-on-destroy the last pane logging out would drop the whole client instead
+        # of leaving the client where it was.
+        tmux_try("set-option", "-t", session, "detach-on-destroy", "off")
+    # Synchronized panes (review 2026-12-06: "the first thing I always do").  Off until
+    # every pane is logged in: typing while a pane still waits at its password prompt
+    # would go in AS the password - into nine panes at once, nine refused logins on one
+    # RADIUS account.  Each pane says when it is in (pane_logged_in); the last one turns
+    # sync on.  Never with a console pane: a terminal-server line has a login of its own.
+    consoles = any(t.console for t in targets)
+    tmux_try("set-window-option", "-t", session, "synchronize-panes", "off")
+    sync_key = bind_sync_key()
+    if not consoles and len(targets) > 1:
+        tmux_try("set-option", "-t", session_target(session), SYNC_OPTION, "on")
+        sync_when_all_in(session)            # every pane may be in already
     tmux_try("set-window-option", "-t", session, "pane-border-status", "top")
     tmux_try("set-window-option", "-t", session, "pane-border-format", " #{pane_title} ")
     tmux_try("set-option", "-t", session, "status-left", "[TRuffle]  ")
-    consoles = any(t.console for t in targets)
+    # status-right is a tmux format: the SYNC marker follows the window option live, also
+    # when you switch it yourself.
     tmux_try("set-option", "-t", session, "status-right",
-             " Ctrl-b d = back to TRuffle   Ctrl-b o = next pane   exit = leave one device "
-             + ("  console: log out, then Ctrl-Q " if consoles else ""))
-    tmux_try("set-option", "-t", session, "status-right-length", "120" if consoles else "80")
+             "#{?pane_synchronized,#[reverse] SYNC: typing goes to ALL panes #[noreverse]  ,}"
+             " %s = back to TRuffle   %s = sync on/off   Ctrl-b o = next pane   Ctrl-b [ = scroll/copy "
+             % (back_key(), sync_key) + ("  console: log out, then Ctrl-Q " if consoles else ""))
+    tmux_try("set-option", "-t", session, "status-right-length", "190")
     return session, panes
 
 
@@ -202,7 +316,7 @@ class PaneSessions(object):
         self.panes[session] = dict((pane, (t, user_for(t))) for pane, t in panes.items())
 
     def consoles(self, sessions):
-        """The console panes among these sessions: closing them leaves the switch consoles
+        """The console panes among these sessions: closing them leaves the device consoles
         behind them logged in (D51), so Ctrl-K has to say so."""
         return [t.name for s in sessions for t, _ in self.panes.get(s, {}).values() if t.console]
 

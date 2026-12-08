@@ -12,7 +12,67 @@ from truffle import state
 from truffle.results import PING_UP, WAIT, Results
 
 
+class TestLayouts(TempDir):
+    """Saved pane layouts (^P, review 2026-12-06): a name for devices, in pane order."""
+
+    def test_save_replace_forget(self):
+        st = state.UserState(os.path.join(self.tmp, "st"))
+        self.assertEqual(st.load_layouts(), {})
+        st.save_layout("core-ber", ["ab-12-s34-w4", "ab-12-s34-w3"])
+        st.save_layout("lab", ["x", "y"])
+        self.assertEqual(st.load_layouts(), {"core-ber": ["ab-12-s34-w4", "ab-12-s34-w3"], "lab": ["x", "y"]})
+        st.save_layout("core-ber", ["z", "ab-12-s34-w4"])                  # replaced, order kept
+        self.assertEqual(st.load_layouts()["core-ber"], ["z", "ab-12-s34-w4"])
+        st.forget_layout("lab")
+        self.assertEqual(list(st.load_layouts()), ["core-ber"])
+        self.assertEqual(os.stat(os.path.join(self.tmp, "st", "layouts")).st_mode & 0o777, 0o600)
+
+    def test_a_row_that_cannot_be_used_is_skipped(self):
+        st = state.UserState(os.path.join(self.tmp, "st"))
+        os.makedirs(os.path.join(self.tmp, "st"))
+        with open(os.path.join(self.tmp, "st", "layouts"), "w") as f:
+            f.write("has space\ta\tb\nempty\n\nok\ta\n")
+        self.assertEqual(st.load_layouts(), {"ok": ["a"]})
+        self.assertFalse(state.valid_layout_name("a b"))
+        self.assertFalse(state.valid_layout_name("x" * 33))
+        self.assertTrue(state.valid_layout_name("core-ber_2.a"))
+
+
 class TestUserState(TempDir):
+    def test_saved_devices(self):
+        """D55, D56: your own devices with their login - in your state dir only, 0600, a
+        name saved again replaces, and so does a renamed one."""
+        d = os.path.join(self.tmp, "state")
+        st = state.UserState(d)
+        st.save_device("10.1.2.3", "lab-box")
+        st.save_device("10.1.2.4", "lab-two", "manual", "admin")
+        st.save_device("10.1.2.5", "lab-box", "local")
+        st.save_device("10.1.2.6", "lab-three", "local", "ignored")     # a user only with manual
+        self.assertEqual(state.UserState(d).load_saved(),
+                         [("10.1.2.4", "lab-two", "manual", "admin"), ("10.1.2.5", "lab-box", "local", None),
+                          ("10.1.2.6", "lab-three", "local", None)])
+        self.assertEqual(os.stat(os.path.join(d, "saved")).st_mode & 0o777, 0o600)
+        st.forget_device("lab-two")
+        st.save_device("10.1.2.6", "lab-3", "radius", old="lab-three")
+        self.assertEqual(st.load_saved(), [("10.1.2.5", "lab-box", "local", None), ("10.1.2.6", "lab-3", "radius", None)])
+
+    def test_saved_rows_truffle_cannot_use_are_skipped(self):
+        d = os.path.join(self.tmp, "state")
+        os.makedirs(d)
+        with open(os.path.join(d, "saved"), "w") as f:
+            f.write("garbage\n-oProxyCommand=x\tevil\tradius\n10.1.2.3\t\tradius\n10.1.2.4\tok\tmanual\t-l\n"
+                    "10.1.2.6\tno-user\tmanual\n10.1.2.8\tx\tsudo\tbad user\n10.1.2.5\tfine\tlocal\n")
+        self.assertEqual(state.UserState(d).load_saved(), [("10.1.2.5", "fine", "local", None)])
+
+    def test_saved_rows_of_2_4_0_still_load(self):
+        """D56: 2.4.0 wrote host TAB name [TAB user] - your login, or user@ (now manual)."""
+        d = os.path.join(self.tmp, "state")
+        os.makedirs(d)
+        with open(os.path.join(d, "saved"), "w") as f:
+            f.write("10.1.2.3\tlab-box\n10.1.2.4\tlab-two\tadmin\n")
+        self.assertEqual(state.UserState(d).load_saved(),
+                         [("10.1.2.3", "lab-box", "radius", None), ("10.1.2.4", "lab-two", "manual", "admin")])
+
     def test_recent_persists(self):
         st = state.UserState(os.path.join(self.tmp, "state"))
         st.touch("sw2")
@@ -154,12 +214,26 @@ class TestUserState(TempDir):
         comes back through this file - TRuffle then drops the password it holds."""
         d = os.path.join(self.tmp, "state")
         st = state.UserState(d)
-        self.assertEqual(state.UserState(d).load_auth_failure(), (0.0, ""))
+        self.assertEqual(state.UserState(d).load_auth_failures(), [])
         st.note_auth_failure("10.0.0.7")
-        stamp, host = state.UserState(d).load_auth_failure()
-        self.assertEqual(host, "10.0.0.7")
-        self.assertGreater(stamp, 0)
+        failures = state.UserState(d).load_auth_failures()
+        self.assertEqual([host for _, host in failures], ["10.0.0.7"])
+        self.assertGreater(failures[0][0], 0)
         self.assertEqual(os.stat(os.path.join(d, "authfail")).st_mode & 0o777, 0o600)
+
+    def test_two_panes_failing_with_two_logins_are_both_reported(self):
+        """One line used to overwrite the one before it, so of two panes that failed
+        between two of TRuffle's looks only the last one's login was dropped."""
+        d = os.path.join(self.tmp, "state")
+        st = state.UserState(d)
+        st.note_auth_failure("10.0.0.7")
+        st.note_auth_failure("10.0.0.9")
+        failures = state.UserState(d).load_auth_failures()
+        self.assertEqual([host for _, host in failures], ["10.0.0.7", "10.0.0.9"])
+        self.assertLessEqual(failures[0][0], failures[1][0])             # oldest first
+        for n in range(state.UserState.MAX_AUTHFAIL + 5):
+            st.note_auth_failure("10.0.1.%d" % n)
+        self.assertEqual(len(state.UserState(d).load_auth_failures()), state.UserState.MAX_AUTHFAIL)
 
     def test_unwritable_directory_reports_error(self):
         blocker = os.path.join(self.tmp, "file")

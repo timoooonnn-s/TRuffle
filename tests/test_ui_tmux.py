@@ -11,6 +11,7 @@ import time
 import unittest
 
 from support import FAKE_SSH, LAUNCHER, PrivateTmux
+from truffle.tmux import MAX_PANES
 
 SESSION = "uitest-%d" % os.getpid()     # not truffle-*: TRuffle would count it as its own
 TMUX = PrivateTmux()
@@ -46,13 +47,23 @@ class UiSmokeTest(unittest.TestCase):
                     "sw10;192.0.2.10;ber;Core Berlin;\n")
         self.start()
 
+    # Everything these tests rely on is set here: the launcher is the real one, so it
+    # reads the install folder's truffle.conf first, and whatever a developer or the
+    # server has put in it must not decide how the test runs.  A key in `extra_conf` is
+    # left out here - configparser refuses the same option twice in one file.
+    CONF = (("data", "data.csv"), ("user", "timmy"), ("tmux", "yes"), ("session_log", "no"),
+            ("charset", "unicode"), ("console_hosts", "*-*-ts?-*"), ("password_lifetime", "600"),
+            ("log_keep_days", "180"), ("log_max_mb", "500"))
+
     def start(self, extra_conf=""):
         """(Re)start TRuffle in the test session, with extra lines for its config."""
         tmux("kill-session", "-t", SESSION)
         conf = os.path.join(self.tmp, "test.conf")
+        given = set(line.split("=")[0].strip() for line in extra_conf.splitlines() if "=" in line)
+        base = "".join("%s = %s\n" % (k, v) for k, v in self.CONF if k not in given)
         with open(conf, "w") as f:
-            f.write("[truffle]\ndata = data.csv\nuser = timmy\nssh_command = %s %s\n%s"
-                    % (sys.executable, FAKE_SSH, extra_conf))
+            f.write("[truffle]\n%sssh_command = %s %s\n%s"
+                    % (base, sys.executable, FAKE_SSH, extra_conf))
         cmd = "env HOME=%s XDG_CONFIG_HOME=%s TERM=xterm %s %s --config %s; echo EXITED; sleep 30" % (
             shlex.quote(self.tmp), shlex.quote(self.tmp), shlex.quote(sys.executable),
             shlex.quote(LAUNCHER), shlex.quote(conf))
@@ -82,6 +93,9 @@ class UiSmokeTest(unittest.TestCase):
     def panes(self, session):
         out = tmux("list-panes", "-t", "=" + session, "-F", "#{pane_id}")
         return [p for p in out.splitlines() if p.startswith("%")]
+
+    def sync(self, session):
+        return tmux("show-window-options", "-v", "-t", "=" + session, "synchronize-panes").strip()
 
     def wait_in_panes(self, session, text, timeout=15):
         """Wait until every pane of that session shows text."""
@@ -140,6 +154,125 @@ class UiSmokeTest(unittest.TestCase):
         self.keys("Left", "Enter")               # "exit" is left of "ssh" (the bar wraps)
         self.wait_for("credentials forgotten")
 
+    def test_an_address_not_in_the_list_connect_save_forget(self):
+        """D55: typed in the search, connected with Enter, saved with ^N - only to your own
+        list, and back after a restart - then forgotten in its ^N window (D56)."""
+        self.keys("10.99.0.11", literal=True)
+        self.wait_for("not in the list")
+        self.keys("Enter")
+        self.wait_for("Username")
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        self.wait_for("FAKE-SW:1>")
+        self.keys("exit", literal=True)
+        self.keys("Enter")
+        self.wait_for("Disconnected from 10.99.0.11")
+        self.keys("C-n")
+        self.wait_for("Save device")
+        self.assertIn("your RADIUS login", self.screen())           # the default: like the list
+        self.keys("lab-box", literal=True)
+        self.keys("Enter")
+        self.wait_for("Saved lab-box")
+        with open(os.path.join(self.tmp, "data.csv")) as f:
+            self.assertNotIn("10.99.0.11", f.read())                # the shared list stays as it is
+        self.start()
+        self.keys("is:saved", literal=True)
+        self.wait_for("lab-box")
+        self.assertIn("ok", [line for line in self.screen().splitlines() if "lab-box" in line][0])
+        self.keys("C-n")
+        self.wait_for("^D forget")
+        self.keys("C-d")
+        self.wait_for("Forget saved device")
+        self.keys("y")
+        self.wait_for("Removed lab-box")
+
+    def test_a_terminal_server_is_saved_without_a_login_choice(self):
+        """D56: a name that matches console_hosts gets no Login line - the console window
+        asks who logs in; a user@ in front is dropped with it."""
+        self.keys("admin@ab-12-ts1-09.lab.example", literal=True)
+        self.wait_for("manual login as admin")
+        self.keys("C-n")
+        self.wait_for("terminal server - the console window asks")    # the suggested name is one
+        self.assertNotIn("ssh as the user below", self.screen())
+        self.keys("BSpace", "BSpace", "BSpace", "BSpace")                # ab-12-ts: no terminal server
+        self.wait_for("ssh as the user below")
+        self.keys("1-09", literal=True)
+        self.wait_for("terminal server - the console window asks")
+        self.keys("Enter")
+        self.wait_for("Saved ab-12-ts1-09 (ab-12-ts1-09.lab.example, your login)")
+
+    def test_a_saved_device_with_the_local_account_alone_and_in_tmux(self):
+        """D56: Login <local> - the switches' local account, asked once, logs in there
+        instead of yours; marked next to a normal switch each pane gets its own login."""
+        self.keys("10.99.0.12", literal=True)
+        self.wait_for("not in the list")
+        self.keys("C-n")
+        self.wait_for("Save device")
+        self.keys("lab-box", literal=True)
+        self.keys("Down", "Right")                      # radius -> local
+        self.wait_for("the devices' local account")
+        self.keys("Enter")
+        self.wait_for("Saved lab-box")
+        self.keys("Enter")
+        self.wait_for("Your devices set to local, and consoles that take it.")   # whole, not cut off
+        self.assertIn("Forgotten 10 h after you typed it, or when you quit", self.screen())
+        self.keys("labadmin", literal=True)
+        self.keys("Tab")
+        self.keys("lab123", literal=True)
+        self.keys("Enter")
+        self.wait_for("FAKE-SW:1>")
+        self.keys("exit", literal=True)
+        self.keys("Enter")
+        self.wait_for("Disconnected from lab-box")
+        self.assertIn("local: labadmin", self.screen())
+        self.keys("C-g")                                 # it names what it would drop
+        self.wait_for("Forget the stored logins now")
+        self.assertIn("held  local account", self.screen())     # not yours: a local device asks for it alone
+        self.keys("Escape")
+        self.keys("Tab")
+        self.keys("C-u")
+        self.keys("fake-good", literal=True)
+        self.keys("Tab")
+        self.wait_for("2 marked")
+        self.keys("Enter")
+        self.wait_for("Username")                  # yours, for fake-good - the local account is kept
+        self.assertIn("asked once per session", self.screen())
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        session = self.wait_for_session()
+        self.wait_in_panes(session, "FAKE-SW:1>")
+        seen = [tmux("capture-pane", "-p", "-t", p) for p in self.panes(session)]
+        self.assertEqual(sorted("as labadmin" in s for s in seen), [False, True])
+
+    def test_user_at_an_address_is_a_manual_login_saved_and_changed(self):
+        """D56: labadmin@ - ssh as labadmin, you type the password at the switch, TRuffle
+        asks and keeps nothing; saved with that user, then changed in its ^N window."""
+        self.keys("labadmin@10.99.0.13", literal=True)
+        self.wait_for("manual login as labadmin")
+        self.keys("Enter")
+        self.wait_for("labadmin@10.99.0.13's password:")       # ssh's own prompt
+        self.keys("lab123", literal=True)
+        self.keys("Enter")
+        self.wait_for("FAKE-SW:1>")
+        self.keys("exit", literal=True)
+        self.keys("Enter")
+        self.wait_for("Disconnected from labadmin@10.99.0.13")
+        self.keys("C-n")
+        self.wait_for("Save device")
+        self.assertIn("ssh as the user below", self.screen())
+        self.assertIn("labadmin", self.screen())
+        self.keys("lab-box", literal=True)
+        self.keys("Enter")
+        self.wait_for("Saved lab-box (10.99.0.13, manual as labadmin)")
+        self.keys("C-n")
+        self.wait_for("^D forget")
+        self.keys("Down", "Left", "Left")                 # manual -> local -> radius
+        self.wait_for("your RADIUS login, like")
+        self.keys("Enter")
+        self.wait_for("Changed lab-box (10.99.0.13, your login)")
+        with open(os.path.join(self.tmp, ".local", "state", "truffle", "saved")) as f:
+            self.assertEqual(f.read(), "10.99.0.13\tlab-box\tradius\n")
+
     def test_terminal_server_console_and_the_log_paths(self):
         """A terminal server row: line dialog, both logins typed, Ctrl-Q back after the
         logout, and the session log's path in Ctrl-G f and on exit."""
@@ -148,17 +281,17 @@ class UiSmokeTest(unittest.TestCase):
         self.start("session_log = yes\n")
         self.keys("ts1", literal=True)
         self.keys("Enter")
-        self.wait_for("Switch login")
-        self.assertIn("RADIUS, always", self.screen())          # the terminal server's login is no choice
+        self.wait_for("Device login")
+        self.assertIn("your RADIUS login", self.screen())       # the terminal server's login: radius by default
         self.keys("1", literal=True)
         self.wait_for("timmy:7001")
         self.keys("Enter")
         self.wait_for("Username")
-        self.assertIn("always RADIUS", self.screen())           # the login window says what it is for
+        self.assertIn("For the terminal server", self.screen())  # the login window says what it is for
         self.keys("secret", literal=True)
         self.keys("Enter")
         self.wait_for("FAKE-CON:1>", timeout=15)
-        self.assertIn("terminal server: your RADIUS login (always)", self.screen())
+        self.assertIn("terminal server: your RADIUS login", self.screen())
         self.assertNotIn("you typed: timmy", self.screen())
         self.keys("exit", literal=True)
         self.keys("Enter")
@@ -179,6 +312,66 @@ class UiSmokeTest(unittest.TestCase):
         self.keys("Left", "Enter")
         self.wait_for("Files written while TRuffle was open")
         self.assertIn("_ab-12-ts1-01_line_1.log", self.screen().replace("\n", ""))   # the shell wraps it
+
+    def test_a_lab_terminal_server_with_its_own_local_account(self):
+        """D54: Terminal server <local> - its local account (labts:7001) logs in at the
+        terminal server, your RADIUS login at the switch behind it; remembered."""
+        with open(os.path.join(self.tmp, "data.csv"), "a") as f:
+            f.write("ab-12-ts1-01;10.99.0.9;lab;Terminal server;\n")
+        self.start()
+        self.keys("ts1", literal=True)
+        self.keys("Enter")
+        self.wait_for("Device login")
+        self.keys("1", literal=True)
+        self.keys("Down", "Right")                       # the terminal server's login: radius -> local
+        self.wait_for("its local account")
+        self.keys("Enter")
+        self.wait_for("terminal server ab-12-ts1-01")    # the local account window, for the server
+        self.keys("C-u")
+        self.keys("labts", literal=True)
+        self.keys("Tab")
+        self.keys("lab123", literal=True)
+        self.keys("Enter")
+        self.wait_for("your RADIUS login")               # then yours, for the switch
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        self.wait_for("FAKE-CON:1>", timeout=15)
+        self.assertIn("terminal server: its local account", self.screen())
+        self.keys("exit", literal=True)
+        self.keys("Enter")
+        self.wait_for("goes back to TRuffle")
+        self.keys("C-q")
+        self.wait_for("Console closed: ab-12-ts1-01 line 1")
+        self.assertIn("ts local: labts", self.screen())
+        self.keys("Enter")                               # remembered: line 1, local at the server
+        self.wait_for("labts:7001")
+
+    def test_a_lab_with_local_accounts_only_never_asks_for_yours(self):
+        with open(os.path.join(self.tmp, "data.csv"), "a") as f:
+            f.write("ab-12-ts1-01;10.99.0.9;lab;Terminal server;\n")
+        self.start()
+        self.keys("ts1", literal=True)
+        self.keys("Enter")
+        self.wait_for("Device login")
+        self.keys("3", literal=True)
+        self.keys("Right")                               # on the line: the switch login, radius -> local
+        self.keys("Down", "Right")                       # the terminal server: radius -> local
+        self.wait_for("its local account")
+        self.keys("Enter")
+        self.wait_for("terminal server ab-12-ts1-01")
+        self.keys("C-u")
+        self.keys("labts", literal=True)
+        self.keys("Tab")
+        self.keys("lab123", literal=True)
+        self.keys("Enter")
+        self.wait_for("device behind ab-12-ts1-01")
+        self.keys("C-u")
+        self.keys("admin", literal=True)
+        self.keys("Tab")
+        self.keys("local123", literal=True)
+        self.keys("Enter")
+        self.wait_for("FAKE-CON:1>", timeout=15)
+        self.assertNotIn("Login incorrect", self.screen())
 
     def test_the_screen_follows_a_resize_also_after_an_ssh_session(self):
         """Ruffy's bug: after the first ssh session, TRuffle stopped following the
@@ -201,22 +394,25 @@ class UiSmokeTest(unittest.TestCase):
                 time.sleep(0.1)
             self.assertEqual(width(), cols, self.screen())
 
-    def test_a_ping_survives_closing_the_window(self):
-        """D48: closing the PuTTY window or killing tmux (SIGHUP) with a ping still on
-        screen lost its result, so after a restart ping:up could not find the switch."""
+    def test_a_ping_on_one_device_goes_into_its_column_and_is_kept(self):
+        """ping on one device opens no window any more (review 2026-12-06): it fills the
+        PING column and says the outcome in a word.  The result survives a hang-up (D48)."""
         with open(os.path.join(self.tmp, "data.csv"), "a") as f:
             f.write("loop;127.0.0.1;lab;Answers ping;\n")
         self.start()
         self.keys("loop", literal=True)
         self.keys("Right")                               # ping
         self.keys("Enter")
-        self.wait_for("bytes from", timeout=10)
-        tmux("kill-session", "-t", SESSION)              # the hang-up, with the ping window open
+        self.wait_for("Ping loop: up", timeout=10)
+        self.assertNotIn("bytes from", self.screen())    # no live ping window
+        tmux("kill-session", "-t", SESSION)              # the hang-up
         status = os.path.join(self.tmp, ".local", "state", "truffle", "status")
         deadline, saved = time.time() + 5, ""
         while "127.0.0.1\tping\tup" not in saved and time.time() < deadline:
             time.sleep(0.2)
-            saved = open(status).read() if os.path.exists(status) else ""
+            if os.path.exists(status):
+                with open(status) as f:            # a `with`: the loop leaked a handle per turn
+                    saved = f.read()
         self.assertIn("127.0.0.1\tping\tup", saved)
         self.start()
         self.keys("ping:up", literal=True)
@@ -244,6 +440,144 @@ class UiSmokeTest(unittest.TestCase):
         self.keys("Escape")
         self.wait_for("Marks cleared")
 
+    def test_mark_all_leaves_out_the_typed_address_row(self):
+        """^A marked the typed row too, which Tab refuses (D55) and neither ssh nor ping
+        can use: the top bar and the ESC hint then counted one mark more than there were."""
+        self.keys("192.0.2.1", literal=True)             # not in the list; sw10 is 192.0.2.10
+        self.wait_for("not in the list")
+        self.keys("C-a")
+        self.wait_for("1 marked")
+        self.assertIn("Marked the 1 device of this view", self.screen())
+        self.keys("C-u")
+        self.keys("is:marked", literal=True)
+        self.wait_for("sw10")
+        self.assertNotIn("192.0.2.1 ", self.screen())
+
+    def test_more_marks_than_panes_leaves_the_rest_marked(self):
+        """9 panes at most: the devices that did not get one were reported as NOT opened
+        and had their marks cleared in the same breath, so the rest could not simply be
+        opened with the next Enter."""
+        with open(os.path.join(self.tmp, "data.csv"), "a") as f:
+            for i in range(11):
+                f.write("cap-%02d;10.97.0.%d;lab;Capped;\n" % (i, i + 1))
+        self.start()
+        self.keys("cap-", literal=True)
+        self.keys("C-a")
+        self.wait_for("Marked the 11 devices")
+        self.keys("Enter")
+        self.wait_for("Username")
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        session = self.wait_for_session()
+        deadline = time.time() + 20
+        while len(self.panes(session)) < MAX_PANES and time.time() < deadline:
+            time.sleep(0.2)
+        self.assertEqual(len(self.panes(session)), MAX_PANES)
+        self.wait_for("2 marked", timeout=20)            # the two that did not get a pane
+        self.assertNotIn("11 marked", self.screen())
+
+    def test_a_long_device_name_stays_inside_the_window(self):
+        """A saved name may be 64 characters long, and the window title ran over the
+        window's own corner and on across the screen (user, 2026-11-17)."""
+        self.keys("10.99.0.12", literal=True)
+        self.wait_for("not in the list")
+        self.keys("C-n")
+        self.wait_for("Save device")
+        self.keys("lab-box-in-the-second-rack-of-row-twelve-berlin-and-further", literal=True)
+        self.keys("Down", "Right")                       # radius -> local
+        self.keys("Enter")
+        self.wait_for("Saved lab-box")
+        self.keys("Enter")                               # connect: the local account window opens
+        self.wait_for("Local account")
+        title = next(line for line in self.screen().splitlines() if "Local account" in line)
+        # the name is cut, it says so, and the window's own top-right corner is still there
+        self.assertIn("\u2026\u256e", title)
+
+    def test_the_settings_window_shows_the_end_of_the_log_path(self):
+        """Ctrl-G cut the session log's directory from the right - "on  /var/folders/4n/
+        7ktpb9t\u2026", which says nothing about where the logs are (2026-11-18).  The window
+        is as wide as its rows need now, and a path that still does not fit keeps its END."""
+        deep = os.path.join(self.tmp, "srv", "netops", "shared", "truffle", "sessions", "by-user", "logs")
+        self.start("session_log = yes\nlog_dir = %s\n" % deep)
+        self.keys("C-g")
+        self.wait_for("Session log")
+        row = next(line for line in self.screen().splitlines() if "Session log" in line)
+        self.assertIn("by-user/logs", row, self.screen())       # the end of it, whatever the width
+        self.assertTrue(row.rstrip().endswith("\u2502"), row)    # and inside the window frame
+        # at 46 columns the window used to be 56 wide - its right border was off the screen
+        tmux("resize-window", "-t", SESSION, "-x", "46", "-y", "20")
+        try:
+            self.wait_for("Session log")
+            rows = [line for line in self.screen().splitlines() if line.lstrip().startswith("\u2502")]
+            self.assertGreaterEqual(len(rows), 6, self.screen())
+            for line in rows:
+                self.assertGreaterEqual(line.count("\u2502"), 2, "%r\n%s" % (line, self.screen()))
+            row = next(line for line in self.screen().splitlines() if "Session log" in line)
+            self.assertIn("/logs", row, self.screen())          # still says where the logs are
+        finally:
+            tmux("resize-window", "-t", SESSION, "-x", "110", "-y", "30")
+
+    def test_the_local_account_line_wraps_instead_of_being_cut(self):
+        """On a 64-column terminal the save window cut its Login sentence: the user read
+        "the devices\u2019 local account, asked once" and the rest was gone (2026-11-18).
+        The window wraps the sentence and grows a row for it."""
+        tmux("resize-window", "-t", SESSION, "-x", "64", "-y", "24")
+        try:
+            self.keys("10.99.0.77", literal=True)
+            self.wait_for("not in the list")
+            self.keys("C-n")
+            self.wait_for("Save device")
+            self.keys("Down", "Right")                   # radius -> local
+            self.wait_for("local")
+            inside = " ".join(line.strip().strip("\u2502").strip() for line in self.screen().splitlines())
+            inside = " ".join(inside.split())
+            self.assertIn("the devices' local account, asked once and kept", inside, self.screen())
+            self.assertNotIn("\u2026", inside, self.screen())      # nothing was cut
+        finally:
+            tmux("resize-window", "-t", SESSION, "-x", "110", "-y", "30")
+
+    def test_the_console_window_wraps_its_two_login_lines(self):
+        """The console window cut both login sentences on any terminal under 80 columns
+        (the hints start at column 21 of the window).  At 56 they take two rows each and
+        the window grows for them."""
+        with open(os.path.join(self.tmp, "data.csv"), "a") as f:
+            f.write("ab-12-ts1-01;10.99.0.9;lab;Terminal server;\n")
+        self.start()
+        tmux("resize-window", "-t", SESSION, "-x", "56", "-y", "26")
+        try:
+            self.keys("ts1", literal=True)           # the name itself is cut in the table here
+            self.keys("Enter")
+            self.wait_for("Terminal server")
+            self.keys("12", literal=True)
+            self.keys("Down", "Right")                   # terminal server: radius -> local
+            self.keys("Down", "Right")                   # device login: radius -> local
+            self.wait_for("Device login")
+            inside = " ".join(line.strip().strip("\u2502").strip() for line in self.screen().splitlines())
+            inside = " ".join(inside.split())
+            self.assertIn("its local account \u00b7 asked once and kept", inside, self.screen())
+            self.assertIn("its local account, asked once and kept", inside, self.screen())
+            self.assertNotIn("\u2026", inside, self.screen())
+        finally:
+            tmux("resize-window", "-t", SESSION, "-x", "110", "-y", "30")
+
+    def test_a_window_stays_inside_its_frame_on_a_narrow_screen(self):
+        """At 46 columns the key row ("Enter save  Tab next  ←→ login  ESC cancel") ran
+        straight through the right border and out across the screen (user: "the
+        scalability fails").  Every row of a window has both of its borders."""
+        tmux("resize-window", "-t", SESSION, "-x", "46", "-y", "20")
+        try:
+            self.keys("10.99.0.21", literal=True)
+            self.wait_for("not in the list")
+            self.keys("C-n")
+            self.wait_for("Save device")
+            rows = [line for line in self.screen().splitlines() if line.lstrip().startswith("\u2502")]
+            self.assertGreaterEqual(len(rows), 8, self.screen())
+            for row in rows:
+                self.assertGreaterEqual(row.count("\u2502"), 2, "%r\n%s" % (row, self.screen()))
+            self.assertIn("ESC cancel", self.screen())       # the way out is never the one dropped
+        finally:
+            tmux("resize-window", "-t", SESSION, "-x", "110", "-y", "30")
+
     def test_pinging_hundreds_asks_first(self):
         with open(os.path.join(self.tmp, "data.csv"), "a") as f:
             for i in range(210):
@@ -269,7 +603,7 @@ class UiSmokeTest(unittest.TestCase):
         self.add_terminal_server()
         self.keys("ts1", literal=True)
         self.keys("Enter")
-        self.wait_for("Switch login")
+        self.wait_for("Device login")
         self.keys("1 4", literal=True)
         self.wait_for("2 tmux panes")
         self.keys("Enter")
@@ -279,6 +613,8 @@ class UiSmokeTest(unittest.TestCase):
         session = self.wait_for_session()
         self.wait_in_panes(session, "FAKE-CON:1>", timeout=20)
         titles = tmux("list-panes", "-t", "=" + session, "-F", "#{pane_title}")
+        time.sleep(1)                                    # sync would have come by now
+        self.assertEqual(self.sync(session), "off", "console panes must never go sync")
         self.assertIn("ab-12-ts1-01 line 1", titles)
         self.assertIn("ab-12-ts1-01 line 4", titles)
         self.keys("C-k")
@@ -288,6 +624,31 @@ class UiSmokeTest(unittest.TestCase):
         self.wait_for("Closed 1 tmux session")
         self.keys("Enter")                               # remembered: lines 1 4
         self.wait_for("2 tmux panes")
+
+    def test_console_panes_on_a_lab_terminal_server(self):
+        """D54 in tmux: two lines of a terminal server that takes its local account - both
+        panes log in as labts:70NN, the switches behind them with your login."""
+        self.add_terminal_server()
+        self.keys("ts1", literal=True)
+        self.keys("Enter")
+        self.wait_for("Device login")
+        self.keys("1 4", literal=True)
+        self.keys("Down", "Right")
+        self.wait_for("its local account")
+        self.keys("Enter")
+        self.wait_for("terminal server")
+        self.keys("C-u")
+        self.keys("labts", literal=True)
+        self.keys("Tab")
+        self.keys("lab123", literal=True)
+        self.keys("Enter")
+        self.wait_for("your RADIUS login")
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        session = self.wait_for_session()
+        self.wait_in_panes(session, "FAKE-CON:1>", timeout=20)
+        seen = [tmux("capture-pane", "-p", "-t", p) for p in self.panes(session)]
+        self.assertTrue(all("its local account" in s for s in seen), seen)
 
     def test_marked_devices_and_a_terminal_server_share_one_session(self):
         """D51: a marked switch gets an ssh pane, the marked terminal server's line a
@@ -301,7 +662,7 @@ class UiSmokeTest(unittest.TestCase):
         self.keys("Tab")
         self.wait_for("2 marked")
         self.keys("Enter")
-        self.wait_for("Switch login")
+        self.wait_for("Device login")
         self.keys("3", literal=True)
         self.keys("Right")                               # radius -> local
         self.wait_for("1 of them ssh")
@@ -334,6 +695,50 @@ class UiSmokeTest(unittest.TestCase):
         self.assertTrue(ours, "no pane process found:\n%s" % ps[:2000])
         for line in ours:                      # only the one-time ticket may be visible
             self.assertNotIn("secret", line, "the password reached a command line: %s" % line)
+
+    def test_panes_go_sync_once_all_of_them_are_logged_in(self):
+        """Review 2026-12-06: synchronized panes on by default - but only once every pane
+        is in, or what you type would go into the others' password prompts."""
+        self.mark_two_and_ssh("secret")
+        session = self.wait_for_session()
+        self.wait_in_panes(session, "FAKE-SW:1>")
+        deadline = time.time() + 10
+        while time.time() < deadline and self.sync(session) != "on":
+            time.sleep(0.2)
+        self.assertEqual(self.sync(session), "on")
+        # (send-keys bypasses sync - only a real client's typing is mirrored - so the
+        # mirroring itself is tmux's job and not tested here.)  The status bar says it:
+        pane = self.panes(session)[0]
+        self.assertIn("SYNC", tmux("display-message", "-p", "-t", pane, "#{T:status-right}"))
+        self.assertIn("synchronize-panes", tmux("list-keys", "-T", "prefix", "S"))     # Ctrl-b S toggles
+
+    def test_a_saved_layout_opens_its_devices_again(self):
+        """Review 2026-12-06: ^P saves the marked devices as a layout, @name brings them
+        back and Enter opens them all in tmux - without marking them again."""
+        self.keys("fake", literal=True)
+        self.keys("Tab")
+        self.keys("Tab")
+        self.wait_for("2 marked")
+        self.keys("C-p")
+        self.wait_for("Save layout")
+        self.keys("pair", literal=True)
+        self.keys("Enter")
+        self.wait_for("Saved layout @pair: 2 devices")
+        self.keys("C-u")
+        self.keys("Escape")                              # the marks go
+        self.keys("Escape")
+        self.keys("@pair", literal=True)
+        self.wait_for("2/6 devices")
+        self.assertNotIn("marked", self.screen().splitlines()[0])
+        self.keys("Enter")
+        self.wait_for("Username")
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        session = self.wait_for_session()
+        self.wait_in_panes(session, "FAKE-SW:1>")
+        titles = tmux("list-panes", "-t", "=" + session, "-F", "#{pane_title}")
+        self.assertIn("fake-good", titles)
+        self.assertIn("fake-two", titles)
 
     def test_marks_connect_even_when_the_search_shows_nothing(self):
         """With 2+ marks the selected row does not matter - not even when there is none.

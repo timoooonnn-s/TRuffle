@@ -1,4 +1,4 @@
-"""The read-only pages: help, details of one switch, the log files.  Each builds the
+"""The read-only pages: help, details of one device, the log files.  Each builds the
 lines Screen.show_text draws; the help page is plain data first, so tests can check it."""
 
 import os
@@ -8,64 +8,81 @@ import time
 from .. import CREDIT, TITLE, VERSION
 from ..console import ConsoleLogin
 from ..credentials import minutes_text
+from ..inventory import data_age, days_ago
 from ..logs import keep_text
-from ..tmux import MAX_PANES
+from ..results import SSH_FAILED
+from ..tmux import MAX_PANES, back_key
 from .theme import BANNER
 
 COMMANDS = ["ssh", "ping", "details", "help", "exit"]
 
 
-def help_sections(cfg, ncols, switches):
+def written_text(cfg):
+    """', written 2026-09-25 - 43 days ago' for the help page's Setup block, or ''."""
+    days, written = data_age(cfg.data)
+    if days is None:
+        return ""
+    return ", written %s - %s" % (time.strftime("%Y-%m-%d", time.localtime(written)), days_ago(days))
+
+
+def help_sections(cfg, switches):
     """The help page as plain data, so it renders and tests the same: ("section", title)
     and ("item", key, text).  Short on purpose - the README explains."""
-    lifetime = ("%s after you typed it" % minutes_text(cfg.password_lifetime)
-                if cfg.password_lifetime else "when TRuffle exits")
+    lifetime = ("%s after you typed it, or when you quit" % minutes_text(cfg.password_lifetime)
+                if cfg.password_lifetime else "when you quit")
     return [
         ("section", "Keys"),
         ("item", "Up Down PgUp PgDn Home End", "select a device"),
         ("item", "Left Right  Enter", "choose a command, run it"),
         ("item", "type  Backspace ^W ^U", "search; delete a character / word / all"),
-        ("item", "ESC", "clear step by step: search, running ping, marks, sort"),
+        ("item", "ESC", "clear step by step: search, running ping, marks"),
         ("item", "Tab  Shift-Tab", "mark / unmark for several at once (kept across searches)"),
-        ("item", "F1..F%d" % ncols, "sort by column: up, down, off"),
         ("item", "^A", "mark all devices of this search (again: unmark them)"),
+        ("item", "^P", "save the marked devices as a layout (on @name alone: delete it)"),
         ("item", "^E", "export this search with its results to a CSV in your home folder"),
         ("item", "^G  ^R  ^L  ^C", "settings, reload list, redraw, quit"),
         ("section", "Search"),
-        ("item", "bc01", "letters may skip only at - . _ / : @ (ber-core-01)"),
+        ("item", "ab12s34  ab 12 s34", "each piece starts a part of the name (ab-12-s34-w4)"),
+        ("item", "~34", "loose: a piece may also sit inside a part (s34)"),
         ("item", "'10.1.2  *-l1  w3|w4", "exact text; pattern over a whole column; either"),
         ("item", "type:core  location:", "a CSV column contains / is empty"),
         ("item", "-test  -type:edge", "exclude"),
         ("item", "ping:down  ssh:failed", "results: up down wait / ok failed, or none"),
         ("item", "is:recent  is:marked", "connected to (newest first), marked"),
+        ("item", "@name", "a saved layout - Enter (ssh) opens all its devices in tmux"),
+        ("item", "10.1.2.3  admin@sw1.lab.net", "not in the list: the top row connects to it, ^N saves it"),
+        ("item", "is:saved", "your own devices (* in front); ^N: login radius / local / manual"),
         ("section", "Commands"),
         ("item", "ssh", "connect; with 2+ marked: one tmux pane each (max %d)" % MAX_PANES),
         ("item", "", "the password is kept in memory only, forgotten %s" % lifetime),
-        ("item", "ping", "live ping; with 2+ marked: all at once into the PING column"),
+        ("item", "ping", "into the PING column; with 2+ marked: all at once"),
         ("item", "details", "every field, and why the last ssh failed"),
         ("item", "help", "this page"),
         ("item", "exit", "quit and forget the credentials"),
-        ("item", "SSH column", "ok = you got logged in; Ctrl-C while connecting = failed"),
+        ("item", "SSH column", "ok = TRuffle saw you logged in; stopped while connecting = failed"),
         ("section", "tmux (%s)" % ("on" if cfg.tmux else "off: tmux = yes in truffle.conf")),
-        ("item", "Ctrl-b d  ^T  ^K", "back here, back into tmux, close the sessions"),
-        ("item", "^G l", "session log on/off, also for running panes"),
+        ("item", "%s  ^T  ^K" % back_key(), "back here, back into tmux, close the sessions"),
+        ("item", "Ctrl-b [", "scroll back / copy in a pane - tmux keeps that history, not PuTTY"),
+        ("item", "Ctrl-b S", "sync on/off: typing goes to all panes - on by itself once all are logged in"),
+        ("item", "^G l  ^G f", "session log on/off (panes too); this session's log files"),
         ("section", "Terminal servers (%s)" % (", ".join(cfg.console_hosts) or "off")),
         ("item", "Enter (ssh)", "asks the lines (12 = port %d; several: 3 7 12 = one tmux pane each)"
                                 % (cfg.console_port_base + 12)),
         ("item", "Tab + ssh", "mark terminal servers (and other devices): one tmux session for all"),
-        ("item", ConsoleLogin.EXIT_NAME, "back to TRuffle / close a console pane - log out of the switch FIRST"),
+        ("item", ConsoleLogin.EXIT_NAME, "back to TRuffle / close a console pane - log out of the device FIRST"),
         ("section", "Setup"),
-        ("item", "Device list", "%s  (%d devices)" % (cfg.data, switches)),
+        ("item", "Device list", "%s  (%d device%s%s)"
+                                % (cfg.data, switches, "" if switches == 1 else "s", written_text(cfg))),
         ("item", "Config files", ", ".join(cfg.files) or "none (defaults)"),
         ("item", "State / results", cfg.state_dir),
         ("item", "Logs", "%s  (^G f lists them)" % cfg.log_dir),
     ]
 
 
-def help_lines(th, cfg, ncols, switches):
+def help_lines(th, cfg, switches):
     lines = [[(b, getattr(th, "banner%d" % (i + 1)))] for i, b in enumerate(BANNER)]
     lines += [[], [(TITLE, th.brand), ("   v" + VERSION, th.hint)], []]
-    for entry in help_sections(cfg, ncols, switches):
+    for entry in help_sections(cfg, switches):
         if entry[0] == "section":
             lines += [[], [(entry[1].upper(), th.head)]]
         else:
@@ -80,15 +97,25 @@ def when(stamp):
 
 
 def details_lines(th, dev, results, last_connected, width):
-    """Every CSV field of one switch, its results with their time, and why the last ssh
+    """Every CSV field of one device, its results with their time, and why the last ssh
     attempt failed - wrapped onto its own lines, it is why the reason is kept at all."""
     def result(kind):
         stamp = results.taken(kind, dev.host)
         text = results.get(kind, dev.host) or "not checked"
         return text + ("   (%s)" % when(stamp) if stamp else "")
-    values = list(dev.values.items()) + [("Ping", result("ping")), ("SSH (last try)", result("ssh"))]
+    values = list(dev.values.items())
+    if dev.origin != "csv":
+        values.append(("Login", {"radius": "your RADIUS login", "local": "the devices' local account",
+                                  "manual": "manual - ssh as %s, you type the password" % dev.user}[dev.login]))
+        values.append(("From", "your own devices (^N changes or forgets it)" if dev.origin == "saved"
+                       else "typed in the search - not in the list (^N saves it)"))
+    values += [("Ping", result("ping")), ("SSH (last try)", result("ssh"))]
+    # The same field carries the reason a login worked a different way than truffle.conf
+    # says - plain ssh after the wrapper could not be run (D61) - so the label follows the
+    # state instead of calling a successful login a failure.
+    label = "why it failed" if results.get("ssh", dev.host) == SSH_FAILED else "note"
     for i, line in enumerate(textwrap.wrap(results.why("ssh", dev.host), max(20, width - 24))[:4]):
-        values.append(("why it failed" if i == 0 else "", line))
+        values.append((label if i == 0 else "", line))
     values += [("Last connected", when(last_connected) if last_connected else "never")]
     label_w = max(len(k) for k, _ in values)
     return [[(k.ljust(label_w), th.head), ("   ", th.text), (v, th.text)] for k, v in values]
@@ -110,6 +137,5 @@ def log_lines(th, cfg, files):
                ("  (%s)" % ("on" if cfg.debug else "off - Ctrl-G d"), th.hint)],
               [("Old logs     ", th.hint), (keep_text(cfg), th.text)],
               [],
-              "TRuffle prints this list with the full paths when it exits.",
-              "From any shell: truffle --logs"]
+              "TRuffle prints this list with the full paths when it exits."]
     return lines

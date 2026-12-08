@@ -1,4 +1,4 @@
-"""The command line: `truffle`, `truffle --check`, `truffle --logs`, and the two internal
+"""The command line: `truffle`, `truffle --check` (it also says where the logs are), and the two internal
 entry points tmux starts (--pane, --log-sink)."""
 
 import argparse
@@ -7,29 +7,45 @@ import locale
 import os
 import signal
 import sys
+import time
 
 from . import CREDIT, TITLE, VERSION
 from .config import ConfigError, load_config
 from .console import is_console_server
 from .credentials import minutes_text
 from .export import exports_since
-from .inventory import DataError, build_devices, data_issues, read_table
-from .logs import keep_text, list_logs, log_sink, logs_since
+from .inventory import DEVICE_LOGINS, DataError, build_devices, data_age, data_issues, days_ago, read_table
+from .logs import keep_text, log_sink, logs_since
 from .pane import pane_main
-from .session import raw_mode_visible
-from .state import CONSOLE_MODES
+from .session import not_plain_ssh, raw_mode_visible
+from .state import CONSOLE_MODES, SERVER_MODES
 from .terminal import bracketed_paste, harden_process, which
 from .tmux import truffle_sessions
 from .ui.app import App
 
 
+def data_age_line(cfg):
+    """"list written : ..." for --check, or None when there is no file.  Information only:
+    the stale-list warning was cut in the review of 2026-12-06."""
+    days, written = data_age(cfg.data)
+    if days is None:
+        return None
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(written))
+    return "list written : %s  (%s)" % (when, days_ago(days))
+
+
 def check(cfg):
-    """--check: validate config and switch list without starting the UI.  Exit code
+    """--check: validate config and device list without starting the UI.  Exit code
     0 = fine, 1 = warnings only (so a cron check can gate on it), 2 = cannot run."""
     ok, no_warnings = True, True
     print("%s v%s  %s" % (TITLE, VERSION, CREDIT))
     print("config files : %s" % (", ".join(cfg.files) or "none (defaults)"))
+    for retired in cfg.retired:
+        print("  note: %s is no longer an option - ignored, delete the line" % retired)
     print("device list  : %s" % cfg.data)
+    line = data_age_line(cfg)
+    if line:
+        print(line)
     try:
         report = {}
         headers, rows = read_table(cfg.data, report)
@@ -57,9 +73,19 @@ def check(cfg):
     except DataError as e:
         print("  ERROR: %s" % e)
         ok = False
-    for name, path in (("ssh", which(cfg.ssh_command[0])), ("ping", which("ping"))):
-        print("%-13s: %s" % (name, path or "NOT FOUND"))
-        ok = ok and path is not None
+    ssh_path, plain = which(cfg.ssh_command[0]), which("ssh")
+    if ssh_path is None and not_plain_ssh(cfg.ssh_command) and plain is not None:
+        # The configured command is missing, but the plain ssh TRuffle falls back to is
+        # there: a WARNING, not "cannot run".  Every login still works, without the
+        # wrapper - for chromaterm that means without the colours (D61).
+        print("ssh          : %s NOT FOUND - %s instead" % (cfg.ssh_command[0], plain))
+        no_warnings = False
+    else:
+        print("%-13s: %s" % ("ssh", ssh_path or "NOT FOUND"))
+        ok = ok and ssh_path is not None
+    ping_path = which("ping")
+    print("%-13s: %s" % ("ping", ping_path or "NOT FOUND"))
+    ok = ok and ping_path is not None
     # The SSH column knows a login worked only by seeing ssh switch the pty to raw mode.
     if raw_mode_visible():
         print("ssh results  : ok (a started session is recognised)")
@@ -70,9 +96,10 @@ def check(cfg):
     print("state dir    : %s" % cfg.state_dir)
     print("session log  : %s" % (cfg.log_dir if cfg.session_log else "off"))
     print("old logs     : %s" % keep_text(cfg))
-    print("password     : %s" % ("forgotten %s after you type it, sessions untouched"
+    print("password     : %s" % ("in memory only; forgotten %s after you typed it, or when you quit "
+                                 "(running sessions and panes are not touched)"
                                  % minutes_text(cfg.password_lifetime) if cfg.password_lifetime
-                                 else "kept until TRuffle exits (password_lifetime = 0)"))
+                                 else "in memory only; forgotten when you quit (password_lifetime = 0)"))
     if not ok:
         return 2
     return 0 if no_warnings else 1
@@ -89,12 +116,15 @@ def parse_args(argv):
                              "directory (truffle --check prints the path)")
     parser.add_argument("--ascii", action="store_true", help="plain ASCII screen (if lines/symbols look garbled)")
     parser.add_argument("--check", action="store_true", help="check config and device list, then exit")
-    parser.add_argument("--logs", action="store_true",
-                        help="show where the log files are and the newest ones, then exit")
     parser.add_argument("--pane", nargs=4, metavar=("SOCKET", "TICKET", "HOST", "NAME"),
                         help=argparse.SUPPRESS)        # internal: one device inside a tmux pane
     parser.add_argument("--pane-console", nargs=2, metavar=("LINE", "LOGIN"),
                         help=argparse.SUPPRESS)        # internal: ... that is a terminal-server line
+    parser.add_argument("--pane-server-login", choices=SERVER_MODES, default="radius",
+                        help=argparse.SUPPRESS)        # internal: ... reached with its local account
+    parser.add_argument("--pane-login", choices=DEVICE_LOGINS, default="radius",
+                        help=argparse.SUPPRESS)        # internal: a saved device's login (D56) ...
+    parser.add_argument("--pane-user", help=argparse.SUPPRESS)    # ... and its ssh user
     parser.add_argument("--log-sink", nargs=2, metavar=("FILE", "HEADER"),
                         help=argparse.SUPPRESS)        # internal: tmux records one pane into FILE
     parser.add_argument("--version", action="version", version="%(prog)s " + VERSION)
@@ -106,7 +136,7 @@ def run_ui(cfg):
     signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(143))
     # Closing the PuTTY window or killing the tmux session sends SIGHUP.  Its default
     # kills TRuffle on the spot - a ping running or still on screen was then never saved,
-    # and after a restart ping:down could not find those switches (D48).  As an exit, the
+    # and after a restart ping:down could not find those devices (D48).  As an exit, the
     # results are saved on the way out like after Ctrl-C.
     signal.signal(signal.SIGHUP, lambda signum, frame: sys.exit(129))
     try:
@@ -143,8 +173,6 @@ def main(argv=None):
         return 2
     if args.check:
         return check(cfg)
-    if args.logs:
-        return list_logs(cfg)
     harden_process()                              # before the password can ever be in memory
     try:
         locale.setlocale(locale.LC_ALL, "")
@@ -158,7 +186,8 @@ def main(argv=None):
         if console and not (console[0].isdigit() and console[1] in CONSOLE_MODES):
             print("truffle: --pane-console wants LINE and one of %s" % ", ".join(CONSOLE_MODES), file=sys.stderr)
             return 2
-        return pane_main(cfg, *args.pane, console=console)
+        return pane_main(cfg, *args.pane, console=console, server_mode=args.pane_server_login,
+                         login_kind=args.pane_login, user=args.pane_user)
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("truffle: must be run in an interactive terminal", file=sys.stderr)
         return 2

@@ -1,15 +1,18 @@
-"""The switch list: a CSV file -> Device objects, plus the plausibility check."""
+"""The device list: a CSV file -> Device objects, plus the plausibility check."""
 
 import csv
 import io
 import os
 import re
+import time
 
 from . import INSTALL_DIR
+from .config import valid_user
 
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 IPV4_LIKE = re.compile(r"^[0-9.]+$")
 HOST_RE = re.compile(r"^[A-Za-z0-9_.:%-]+$")
+HOSTNAME_RE = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$")     # at least one dot
 # Where a search word may be split (see search.anchored_positions).
 BOUNDARY = " -_./:@"
 
@@ -42,23 +45,50 @@ def segments_of(text):
     return parts
 
 
-class Device(object):
-    """One row of the switch list.  The lower-case cells and their segments are worked
-    out once here, so the search does no per-keystroke preparation."""
-    __slots__ = ("values", "host", "name", "cells", "lcells", "lsegments", "search")
+# Who logs in at a device you saved yourself (D56): your RADIUS login, the device's local
+# account (the one the console window uses), or you by hand - ssh as a user, you type the password.
+DEVICE_LOGINS = ("radius", "local", "manual")
 
-    def __init__(self, values, host, name, cells):
+
+def typed_target(text):
+    """(user or None, host) when the search is one address to connect to (D55): a whole
+    IPv4 address or a hostname with a dot, `user@` in front if you like.  None for
+    anything else - a plain word like "ber" is a search, and so is "10.1.2"."""
+    text = text.strip()
+    if not text or any(c.isspace() for c in text):
+        return None
+    user, at, host = text.rpartition("@")
+    if at and not valid_user(user):
+        return None
+    if IPV4_LIKE.match(host):
+        ok = len(host.split(".")) == 4 and address_issue(host) is None
+    else:
+        ok = (len(host) <= 253 and HOSTNAME_RE.match(host) is not None and not host.startswith("-")
+              and any(c.isalpha() for c in host))
+    return (user or None, host) if ok else None
+
+
+class Device(object):
+    """One row of the device list.  The lower-case cells and their segments are worked
+    out once here, so the search does no per-keystroke preparation.  origin: "csv", one
+    of your saved devices ("saved"), or the address you typed in the search ("typed", D55);
+    login: who logs in (DEVICE_LOGINS, D56) - "radius" for every CSV device; user: the ssh
+    user of a "manual" one, who types the password at the device."""
+    __slots__ = ("values", "host", "name", "cells", "lcells", "lsegments", "search", "origin", "login", "user")
+
+    def __init__(self, values, host, name, cells, origin="csv", login="radius", user=None):
         self.values = values                  # every CSV column, header -> value
         self.host = host                      # the ssh / ping target
-        self.name = name                      # the switch name, or the host without one
+        self.name = name                      # the device name, or the host without one
         self.cells = cells                    # the visible columns, in table order
+        self.origin, self.login, self.user = origin, login, user
         self.lcells = [c.lower() for c in cells]
         self.lsegments = [segments_of(c) for c in self.lcells]
         self.search = "\x00".join(self.lcells)          # \x00: a word never matches across two columns
 
     @property
     def key(self):
-        """Identity for favourites, history and marks - the seam between who a switch is
+        """Identity for favourites, history and marks - the seam between who a device is
         and how it is displayed (D30 was an identity bug)."""
         return self.name or self.host
 
@@ -77,6 +107,29 @@ def read_text(path):
         except UnicodeDecodeError:
             pass
     return raw.decode("latin-1")
+
+
+def data_age(path):
+    """(whole days since the device list was last written, that time), or (None, None).
+
+    The list is a hand-run export: when nobody runs it any more, nothing in TRuffle looks
+    different - every device is still there, just older than the network.  The file's
+    mtime is the only sign, so it is read once per load and shown where it is noticed."""
+    try:
+        written = os.stat(path).st_mtime
+    except OSError:
+        return None, None
+    return max(0, int((time.time() - written) // 86400)), written
+
+
+def days_text(days):
+    """'today', '1 day', '43 days' - never '1 days'."""
+    return "today" if days == 0 else "1 day" if days == 1 else "%d days" % days
+
+
+def days_ago(days):
+    """'today', '1 day ago', '43 days ago' - never 'today ago'."""
+    return "today" if days == 0 else "%s ago" % days_text(days)
 
 
 def detect_delimiter(header_line):
@@ -98,8 +151,14 @@ def read_table(path, report=None):
             hint = " - copy data.example.csv to data.csv to start"
         raise DataError("device list not found: %s%s" % (path, hint))
     text = read_text(path)
-    first = next((line for line in text.splitlines() if line.strip()), None)
+    # The header line by the same rule the reader below uses - blank and '#' lines are
+    # skipped.  A comment above the header used to decide the delimiter: one comma in it
+    # beat a ';' header, and the list then had "no 'IP' column".
+    first = next((line for line in text.splitlines()
+                  if line.strip() and not line.lstrip().startswith("#")), None)
     if first is None:
+        if text.strip():
+            raise DataError("device list has no header line, only blank and '#' lines: %s" % path)
         raise DataError("device list is empty: %s" % path)
     delimiter = detect_delimiter(first)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
@@ -212,11 +271,11 @@ def address_issue(host):
 
 
 def data_issues(devices, lines, issues=(), name_header=None):
-    """Plausibility checks for the switch list -> warnings with CSV line numbers."""
+    """Plausibility checks for the device list -> warnings with CSV line numbers."""
     out = list(issues)
     names, hosts, nameless = {}, {}, []
     for d, line in zip(devices, lines):
-        # An empty name column shows an empty NAME cell while the switch itself falls back
+        # An empty name column shows an empty NAME cell while the device itself falls back
         # to its IP, so the row looks half-broken without anything saying why.
         if name_header and not d.values.get(name_header, ""):
             nameless.append(line)

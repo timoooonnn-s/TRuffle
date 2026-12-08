@@ -23,7 +23,6 @@ PALETTE = {
     "cursor":      ((231, 26, ""),  ("black", "cyan", "")),
     "placeholder": ((67, -1, ""),   (-1, -1, "d")),
     "head":        ((111, -1, "b"), ("cyan", -1, "b")),
-    "sort":        ((189, -1, "b"), ("cyan", -1, "b")),
     "text":        ((-1, -1, ""),   (-1, -1, "")),
     "sel":         ((231, 25, "b"), ("white", "blue", "b")),
     "marker":      ((111, -1, "b"), ("cyan", -1, "b")),
@@ -65,7 +64,7 @@ PALETTE = {
 MONO = {
     "mark": "b", "mark_sel": "r", "match": "bu", "match_sel": "rbu",
     "brand": "b", "info": "d", "tab_active": "r", "prompt": "b", "cursor": "r",
-    "placeholder": "d", "head": "b", "sort": "b", "sel": "r", "marker": "b", "up": "b", "down": "b",
+    "placeholder": "d", "head": "b", "sel": "r", "marker": "b", "up": "b", "down": "b",
     "up_sel": "r", "down_sel": "r", "wait_sel": "r", "age": "d", "age_sel": "r", "key": "b", "hint": "d",
     "err": "b", "field": "r", "backdrop": "d", "win_title": "b", "win_label": "b", "win_key": "b",
     "win_err": "b", "field_idle": "u",

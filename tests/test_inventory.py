@@ -1,6 +1,7 @@
 """The switch list: CSV reading, which column is which, the data check."""
 
 import os
+import time
 import unittest
 
 from support import args, TempDir
@@ -181,6 +182,81 @@ class TestCsv(TempDir):
         cfg = config.load_config(args())
         with self.assertRaises(inventory.DataError):
             inventory.build_devices(*inventory.read_table(p), cfg=cfg)
+
+
+
+class TestDataAge(TempDir):
+    """How old the device list is.  It is a hand-run export: when it stops being run,
+    every device is still in the list, so nothing else in TRuffle can show it."""
+
+    def aged(self, days):
+        path = self.write("sw.csv", "Name;IP\nab-1;10.0.0.1\n")
+        when = time.time() - days * 86400 - 60        # a minute past the full day
+        os.utime(path, (when, when))
+        return path
+
+    def test_the_age_comes_from_the_files_own_date(self):
+        for days in (0, 1, 2, 43, 400):
+            age, written = inventory.data_age(self.aged(days))
+            self.assertEqual(age, days)
+            self.assertAlmostEqual(written, time.time() - days * 86400 - 60, delta=5)
+
+    def test_no_file_no_age(self):
+        """A missing list is reported by read_table; the age must not raise over it."""
+        self.assertEqual(inventory.data_age(os.path.join(self.tmp, "nope.csv")), (None, None))
+
+    def test_the_words_for_it(self):
+        self.assertEqual([inventory.days_text(n) for n in (0, 1, 2, 43)],
+                         ["today", "1 day", "2 days", "43 days"])
+        self.assertEqual([inventory.days_ago(n) for n in (0, 1, 43)],
+                         ["today", "1 day ago", "43 days ago"])     # never "today ago"
+
+
+class TestDelimiter(TempDir):
+    """The delimiter is read off the HEADER line - the reader skips blank and '#' lines,
+    and the guess has to skip exactly the same ones."""
+
+    def test_a_comment_above_the_header_does_not_decide_it(self):
+        """A '#' line with a comma in it beat the ';' header below it: the list then had
+        no 'IP' column at all, although nothing was wrong with it."""
+        path = self.write("sw.csv", "# exported 2026-11-01, by hand, from Infoblox\n"
+                                    "Name;IP;comment\nab-1;10.0.0.1;core\n")
+        report = {}
+        headers, rows = inventory.read_table(path, report)
+        self.assertEqual(report["delimiter"], ";")
+        self.assertEqual(headers, ["Name", "IP", "comment"])
+        self.assertEqual(rows, [{"Name": "ab-1", "IP": "10.0.0.1", "comment": "core"}])
+
+    def test_each_delimiter_is_still_found_on_the_header_line(self):
+        for delimiter in (";", ",", "\t", "|"):
+            path = self.write("d.csv", "# a note\n%s\nab-1%s10.0.0.1\n"
+                              % (delimiter.join(["Name", "IP"]), delimiter))
+            headers, rows = inventory.read_table(path)
+            self.assertEqual((headers, rows[0]["IP"]), (["Name", "IP"], "10.0.0.1"), repr(delimiter))
+
+    def test_a_file_of_nothing_but_comments_says_what_is_missing(self):
+        path = self.write("c.csv", "# only comments\n\n# and blank lines\n")
+        with self.assertRaises(inventory.DataError) as caught:
+            inventory.read_table(path)
+        self.assertIn("no header line", str(caught.exception))
+
+
+class TestTypedTarget(unittest.TestCase):
+    """D55: which searches are an address to connect to, and which stay a search."""
+
+    def test_addresses(self):
+        t = inventory.typed_target
+        self.assertEqual(t(" 10.1.2.3 "), (None, "10.1.2.3"))
+        self.assertEqual(t("sw-lab-17.example.net"), (None, "sw-lab-17.example.net"))
+        self.assertEqual(t("admin@10.1.2.3"), ("admin", "10.1.2.3"))
+        self.assertEqual(t("admin@sw1.lab"), ("admin", "sw1.lab"))
+
+    def test_searches_stay_searches(self):
+        t = inventory.typed_target
+        for text in ("ber", "sw-1", "10.1.2", "10.1.2.300", "10.01.2.3", "1.2.3.4.5", "type:core",
+                     "a b", "-x.y", "sw..lab", "*.lab", "@10.1.2.3", "-o@10.1.2.3", "a@b@10.1.2.3",
+                     "10.1.2.3.", "'10.1.2.3"):
+            self.assertIsNone(t(text), text)
 
 
 if __name__ == "__main__":

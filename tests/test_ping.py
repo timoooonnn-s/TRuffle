@@ -1,4 +1,4 @@
-"""ping: the verdict of one ping, the live stream, and pinging the marked switches."""
+"""ping: the verdict of one ping, and pinging the marked switches (or one) into the column."""
 import sys
 import time
 import unittest
@@ -52,25 +52,6 @@ class TestPingVerdict(unittest.TestCase):
         self.assertFalse(ping.ping_replied(""))
         self.assertFalse(ping.ping_replied(None))
 
-    def test_a_stream_that_cannot_start_has_no_verdict(self):
-        s = ping.ProcStream(["/nonexistent/ping"])
-        self.assertTrue(s.done)
-        self.assertEqual(s.returncode, 127)
-        self.assertFalse(s.killed)
-        self.assertIsNone(ping.stream_verdict(s))
-
-
-class TestProcStream(unittest.TestCase):
-    def test_stream_collects_output(self):
-        s = ping.ProcStream([sys.executable, "-c", "print('hello'); print('world')"])
-        for _ in range(100):
-            if s.done:
-                break
-            time.sleep(0.05)
-        self.assertTrue(s.done)
-        self.assertEqual(s.returncode, 0)
-        self.assertIn("hello", s.snapshot())
-        self.assertIn("world", s.snapshot())
 
 
 class TestBatchPing(unittest.TestCase):
@@ -119,6 +100,19 @@ class TestBatchPing(unittest.TestCase):
         self.wait(ping.BatchPing(["10.0.0.9"], 1, results))
         self.assertEqual(results.get("ping", "10.0.0.9"), PING_UP)
         self.assertEqual(results.taken("ping", "10.0.0.9"), 100.0)
+
+    def test_one_device_says_its_outcome_in_a_word(self):
+        """ping on one device has no window any more: one word in the footer."""
+        results = Results()
+        batch = ping.BatchPing(["10.0.0.1"], 1, results)
+        self.wait(batch)
+        self.assertEqual(batch.single_text(), "up")
+        batch = ping.BatchPing(["10.0.0.2"], 1, results)
+        self.wait(batch)
+        self.assertEqual(batch.single_text(), "down")
+        batch = ping.BatchPing(["10.0.0.9"], 1, results)
+        self.wait(batch)
+        self.assertTrue(batch.single_text().startswith("could not be pinged"))
 
     def test_cancel_restores_earlier_results(self):
         """A ping already in flight must not overwrite what was known before."""

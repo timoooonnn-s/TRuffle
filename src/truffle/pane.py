@@ -1,6 +1,10 @@
 """`truffle --pane ...`: what runs inside one tmux pane.  Fetch the login once, connect,
 record the outcome, then the pane closes.  With --pane-console LINE LOGIN the pane is one
-line of a terminal server (D51): ssh as user:<port>, then the switch's login behind it."""
+line of a terminal server (D51): ssh as user:<port>, then the device's login behind it.
+The user:<port> login is yours or the terminal server's local account (D54) - the ticket
+holds the one to use, --pane-server-login only says which for the note.  --pane-login: a
+saved device that takes the device's local account or a manual login (D56), with
+--pane-user its ssh user for when the ticket cannot be fetched."""
 
 import json
 import os
@@ -12,7 +16,7 @@ from .inventory import valid_host
 from .results import Results
 from .state import UserState
 from .terminal import CHARSETS, Notes
-from .tmux import record_pane
+from .tmux import pane_logged_in, record_pane
 
 
 def fetch_login(socket_path, ticket):
@@ -26,8 +30,10 @@ def fetch_login(socket_path, ticket):
     return login
 
 
-def pane_main(cfg, socket_path, ticket, host, name, console=None):
-    """console: (line, login) - this pane is that line of the terminal server `name`."""
+def pane_main(cfg, socket_path, ticket, host, name, console=None, server_mode="radius", login_kind="radius",
+              user=None):
+    """console: (line, login) - this pane is that line of the terminal server `name`.
+    login_kind / user: a saved device's login and, unless it is yours, its ssh user."""
     notes = Notes(os.environ.get("TERM", "dumb") not in ("", "dumb"), CHARSETS[cfg.charset]["gt"])
     close = "close this pane"
     if not valid_host(host):
@@ -36,23 +42,27 @@ def pane_main(cfg, socket_path, ticket, host, name, console=None):
     # A pane is recorded through tmux (pipe-pane), never by ssh_flow, so TRuffle can switch
     # the log on and off while it runs - and it is never written twice.
     record, cfg.session_log = cfg.session_log, False
-    login, problems = {"user": cfg.user}, []
+    login, problems = {"user": user or cfg.user}, []
     try:
         login = fetch_login(socket_path, ticket)
     except (OSError, ValueError, KeyError) as e:
-        problems += ["Could not get the login from TRuffle (%s)." % e,
-                     "Connecting anyway - ssh will ask you for the password."]
+        if login_kind != "manual":            # manual: there was no password to fetch
+            problems += ["Could not get the login from TRuffle (%s)." % e,
+                         "Connecting anyway - ssh will ask you for the password."]
     user, password = login["user"], login.get("password") or None
+    if login_kind == "manual":
+        problems.append("Manual login: you type the password for %s at the device." % user)
     label, ssh_user, switch_login = name, user, None
     if console:
         line, mode = int(console[0]), console[1]
         label, ssh_user = "%s line %d" % (name, line), console_user(cfg, user, line)
         switch = (login.get("switch_user") or None, login.get("switch_password") or None)
         if mode != "manual" and switch[0] is None:
-            problems.append("No %s login for the switch - you log in at the switch yourself." % mode)
+            problems.append("No %s login for the device - you log in there yourself." % mode)
 
         def switch_login():
-            return ConsoleLogin(switch[0], switch[1], mode, cfg.console_login_wait, notes=notes)
+            return ConsoleLogin(switch[0], switch[1], mode, cfg.console_login_wait, notes=notes,
+                                server_mode=server_mode)
     if record:                     # before anything is shown, so nothing is missed
         error = record_pane(cfg, os.environ.get("TMUX_PANE", ""), label, host, ssh_user)
         problems = ([error] if error else []) + problems
@@ -61,19 +71,24 @@ def pane_main(cfg, socket_path, ticket, host, name, console=None):
     # The status file is shared and merges by time, so TRuffle picks the result up when
     # it comes back, however long this ran.
     store = UserState(cfg.state_dir)
+    pane = os.environ.get("TMUX_PANE", "")
     result = ssh_flow(cfg, label, host, ssh_user, password, notes,
                       lambda r: record_attempt(store, Results(), host, name or host, r), back=close,
-                      console=switch_login)
+                      console=switch_login, on_start=lambda: pane_logged_in(pane))
     password = login = None        # the only copies of the logins this pane holds
+    # Done one way or another: this pane no longer holds up synchronized panes - a pane
+    # that never got in must not keep the others from going sync.
+    pane_logged_in(pane)
     if result.auth_failed:
         # Tell TRuffle too, so it drops the password instead of spending it on the
-        # next switch as well - the socket is already closed by now.
+        # next device as well - the socket is already closed by now.
         store.note_auth_failure(host)
         notes.ask("Login failed on %s - wrong password?" % label,
-                  "TRuffle will ask for the password again.", "Press any key to %s ..." % close)
+                  "TRuffle will ask for the %s again." % ("local account" if login_kind == "local" else "password"),
+                  "Press any key to %s ..." % close)
     elif result.prompt_missed:
         notes.ask("No password prompt recognised on %s - you had to type it." % label,
-                  "Run TRuffle with --debug and connect again to see what the switch sent.",
+                  "Run TRuffle with --debug and connect again to see what the device sent.",
                   "Press any key to %s ..." % close)
     else:
         pause_on_failure(notes, label, result, close)

@@ -2,6 +2,8 @@
 
 import contextlib
 import io
+import os
+import time
 import unittest
 
 from support import args, TempDir
@@ -30,6 +32,35 @@ class TestCheck(TempDir):
         code, out = self.run_check(self.COLUMNS + "sw1;10.0.0.1;a;b;c\nsw2;10.0.0.1;a;b;c\n")
         self.assertEqual(code, 1)
         self.assertIn("is used 2 times", out)
+
+    def aged_check(self, days, extra=""):
+        """--check on a device list last written `days` ago."""
+        data = self.write("sw.csv", self.COLUMNS + "sw1;10.0.0.1;a;b;c\n")
+        when = time.time() - days * 86400 - 60
+        os.utime(data, (when, when))
+        return self.check(self.write("c.conf", "[truffle]\ndata = %s\n%s" % (data, extra)))
+
+    def test_the_age_of_the_device_list_is_information_not_a_warning(self):
+        """The stale-list warning was cut (review 2026-12-06): --check still says when the
+        list was written, but an old one no longer changes the exit code."""
+        code, out = self.aged_check(2)
+        self.assertEqual(code, 0)
+        self.assertIn("(2 days ago)", out)
+        code, out = self.aged_check(400)
+        self.assertEqual(code, 0)
+        self.assertIn("400 days ago", out)
+        self.assertNotIn("OLDER", out)
+
+    def test_a_retired_option_is_named_but_does_not_fail_the_check(self):
+        code, out = self.aged_check(2, "data_max_age_days = 30\n")
+        self.assertEqual(code, 0)
+        self.assertIn("data_max_age_days is no longer an option", out)
+
+    def test_a_missing_list_has_no_age_line(self):
+        path = self.write("c.conf", "[truffle]\ndata = %s/nope.csv\n" % self.tmp)
+        code, out = self.check(path)
+        self.assertEqual(code, 2)
+        self.assertNotIn("list written", out)
 
     def test_missing_list_exits_two(self):
         path = self.write("c.conf", "[truffle]\ndata = %s/nope.csv\n" % self.tmp)

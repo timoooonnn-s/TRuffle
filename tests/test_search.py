@@ -1,10 +1,10 @@
-"""The search language and sorting."""
+"""The search language."""
 
 import types
 import unittest
 
 import support  # noqa: F401  (puts src/ on the path)
-from truffle import inventory, results, search, sorting
+from truffle import inventory, results, search
 
 
 class TestSearchSort(unittest.TestCase):
@@ -19,40 +19,6 @@ class TestSearchSort(unittest.TestCase):
         # tokens never match across two fields
         self.assertEqual(search.filter_devices(ds, "01 10"), ds)
         self.assertEqual(search.filter_devices(ds, "0110"), [])
-
-    def test_natural_sort_and_empty_last(self):
-        ds = self.devices([("sw10", "10.0.0.10"), ("", "10.0.0.9"), ("sw2", "10.0.0.2")])
-        self.assertEqual([d.cells[0] for d in sorting.sort_devices(ds, 0, False, {})], ["sw2", "sw10", ""])
-        self.assertEqual([d.cells[0] for d in sorting.sort_devices(ds, 0, True, {})], ["sw10", "sw2", ""])
-        self.assertEqual([d.host for d in sorting.sort_devices(ds, 1, False, {})],
-                         ["10.0.0.2", "10.0.0.9", "10.0.0.10"])
-
-    def test_sort_key_cycle_and_off(self):
-        state = (None, False)
-        seen = []
-        for _ in range(4):
-            state = sorting.next_sort(state[0], state[1], 2)
-            seen.append(state)
-        self.assertEqual(seen, [(2, False), (2, True), (None, False), (2, False)])
-        self.assertEqual(sorting.next_sort(2, True, 0), (0, False))           # other column: ascending
-
-    def test_sort_off_restores_csv_order(self):
-        ds = self.devices([("sw10", "1"), ("sw2", "2"), ("sw1", "3")])
-        sorted_once = sorting.sort_devices(ds, 0, False, {})
-        self.assertEqual([d.name for d in sorting.sort_devices(ds, None, False, {})], ["sw10", "sw2", "sw1"])
-        self.assertNotEqual(sorted_once, ds)
-
-    def test_sort_by_ping_down_first(self):
-        ds = self.devices([("a", "1"), ("b", "2"), ("c", "3")])
-        ping = {"1": results.PING_UP, "2": results.PING_DOWN}
-        ssh = {"1": results.SSH_OK, "3": results.SSH_FAILED}
-        # indices come from STATUS_KINDS, not hardcoded: adding a status column must not
-        # silently make this test sort a different column than its name says
-        def col(kind):
-            return len(ds[0].cells) + results.KINDS.index(kind)
-        status = [ping if k == "ping" else ssh if k == "ssh" else {} for k in results.KINDS]
-        self.assertEqual([d.name for d in sorting.sort_devices(ds, col("ping"), False, status)], ["b", "a", "c"])
-        self.assertEqual([d.name for d in sorting.sort_devices(ds, col("ssh"), False, status)], ["c", "a", "b"])
 
 
 class TestSearchSyntax(unittest.TestCase):
@@ -197,6 +163,28 @@ class TestPatternAndOrSearch(unittest.TestCase):
         self.assertEqual(self.names("is:marked", marked={}), [])
 
 
+class TestLayoutSearch(unittest.TestCase):
+    """@name: the devices of a saved pane layout, in its own order (review 2026-12-06)."""
+
+    def setUp(self):
+        self.devices = TestSearchSort().devices([("ab-12-s34-w3", "10.0.0.1"), ("ab-12-s34-w4", "10.0.0.2"),
+                                                 ("cd-56-s78-l1", "10.0.0.3")])
+        self.layouts = {"Core": ["cd-56-s78-l1", "ab-12-s34-w3"]}
+
+    def names(self, query):
+        view = search.filter_devices(self.devices, query, layouts=self.layouts)
+        return [d.name for d in search.default_order(view, query, {}, layouts=self.layouts)]
+
+    def test_a_layout_in_its_own_order(self):
+        self.assertEqual(self.names("@core"), ["cd-56-s78-l1", "ab-12-s34-w3"])       # case ignored
+        self.assertEqual(search.single_layout("@CORE", self.layouts), "Core")
+        self.assertEqual(self.names("@core ab"), ["ab-12-s34-w3"])                  # still narrows
+        self.assertEqual(self.names("-@core"), ["ab-12-s34-w4"])
+        self.assertEqual(self.names("@nosuch"), [])
+        self.assertEqual(len(self.names("@")), 3)                                   # just started typing
+        self.assertIsNone(search.single_layout("@core ab", self.layouts))
+
+
 class TestFuzzyMatch(unittest.TestCase):
     def test_match_and_positions(self):
         self.assertEqual(search.fuzzy_match("bc01", "ber-core-01")[1], (0, 4, 9, 10))
@@ -206,10 +194,32 @@ class TestFuzzyMatch(unittest.TestCase):
     def test_scores(self):
         exact = search.fuzzy_match("core", "ber-core-01")[0]
         split = search.fuzzy_match("bc01", "ber-core-01")[0]                       # b|c|01, all at starts
-        at_start = search.fuzzy_match("cor", "ber-core-01")[0]                     # 'core' begins here
-        mid_word = search.fuzzy_match("ore", "ber-core-01")[0]                     # sits inside 'core'
+        at_start = search.fuzzy_match("cor", "ber-core-01", loose=True)[0]         # 'core' begins here
+        mid_word = search.fuzzy_match("ore", "ber-core-01", loose=True)[0]         # sits inside 'core'
         self.assertGreater(exact, split)                                       # written together wins
         self.assertGreater(at_start, mid_word)                                 # segment starts score higher
+
+    def test_every_piece_starts_a_segment(self):
+        """Review 2026-12-06: the names follow xx-00-s00-??, and a piece found INSIDE a
+        segment (b of ab, 4 of w4, 34 of s34) was never what was meant."""
+        name = "ab-12-s34-w4"
+        for pattern in ("ab", "ab12", "ab12s34", "ab12s3", "12s34", "s34", "w4", "ab-12",
+                        "12", "1"):
+            self.assertIsNotNone(search.fuzzy_match(pattern, name), "%r should find %s" % (pattern, name))
+        for pattern in ("b12", "b", "4", "34", "2s", "b-1", "bs34"):
+            self.assertIsNone(search.fuzzy_match(pattern, name), "%r should NOT find %s" % (pattern, name))
+        self.assertIsNone(search.fuzzy_match("ore", "ber-core-01"))                # inside 'core'
+        self.assertIsNone(search.fuzzy_match("0.1", "10.1.2.3"))                    # inside '10'
+        self.assertIsNotNone(search.fuzzy_match("1.2", "10.1.2.3"))                 # from a segment start
+
+    def test_the_tilde_brings_the_loose_match_back(self):
+        """~word: the old rule (D39) - the first piece anywhere inside a segment."""
+        self.assertIsNotNone(search.fuzzy_match("b12", "ab-12-s34-w4", loose=True))
+        self.assertIsNotNone(search.fuzzy_match("34", "ab-12-s34-w4", loose=True))
+        ds = TestSearchSort().devices([("ab-12-s34-w4", "10.0.0.1"), ("cd-56-s78-l1", "10.0.0.2")])
+        self.assertEqual([d.name for d in search.filter_devices(ds, "34")], [])
+        self.assertEqual([d.name for d in search.filter_devices(ds, "~34")], ["ab-12-s34-w4"])
+        self.assertEqual(len(search.filter_devices(ds, "~")), 2)                # just started typing
 
     def test_a_word_may_only_be_split_at_the_separators(self):
         """The rule the whole search rests on: inside a segment the letters must be

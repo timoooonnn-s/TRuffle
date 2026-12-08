@@ -154,16 +154,25 @@ Note condition 5. It is the one that does the real work, and it is explained nex
 ### Console panes carry one more login (since 2.2, D51)
 
 A pane can also be one **line of a terminal server**: it logs into the terminal server with your
-password, then into the switch behind it. For that switch you can choose your own login again,
+password - or, for a lab terminal server without RADIUS, with **that terminal server's local
+account** (since 2.3, D54) - then into the switch behind it. For that switch you can choose your own login again,
 **the switch's local account**, or typing it yourself. With the local account, that account is
 handed over too - by exactly the same ticket, under exactly the same five conditions:
 
 - it is in the answer **only for a console pane's ticket**. An ssh pane in the same session gets
   your login and nothing else - the ticket says which kind of pane it is, decided by TRuffle when
-  it creates the pane, not by anything the pane sends;
-- the pane's command line carries the line number and the *choice* (`--pane-console 7 local`),
-  never an account or a password;
+  it creates the pane, not by anything the pane sends. The same goes for a terminal server's local
+  account: a console pane gets it *in place of* your login, an ssh pane never sees it;
+- the pane's command line carries the line number and the *choices* (`--pane-console 7 local`,
+  `--pane-server-login local`), never an account or a password;
 - nothing else changes: one use, 15 seconds, your user, the exact process tmux started.
+
+A device you saved yourself with the login **`local`** (since 2.5, D56) takes the switches' local
+account - the one the console window uses. Its pane's ticket carries **that** login *in place of*
+yours - decided by TRuffle from the saved device, never by the pane - and only that pane's ticket. One
+saved with **`manual`** (or typed as `user@address`) gets no password at all: its ticket holds only the
+user name, and you type the password in the pane. The command line gets the choice and the user name
+(`--pane-login local --pane-user admin`, as `ssh -l` would show it anyway), never a password.
 
 What it does mean: during those seconds, the socket can hand out **two** secrets instead of one,
 and a local account is often shared between switches - so the same trade-off below applies to it.
@@ -197,7 +206,9 @@ $ (attacker, running as you, with a stolen ticket)
 It is refused, because the ticket is **bound to the process ID that tmux started for that
 pane**. TRuffle asked tmux "what is this pane's process ID?" and will only answer a caller
 whose kernel-reported process ID matches. An attacker cannot present someone else's process
-ID — see point 4 above.
+ID — see point 4 above.  A ticket tmux has **not** reported a pane for yet is refused outright
+(`ERR unbound ticket`): there is no process ID to match, so no caller can be the right one, and TRuffle
+never waits for the binding to arrive.
 
 For it to succeed, the attacker would have to *be* that pane process (or its parent) — which
 means already controlling your tmux server. At that point they are inside your session and can

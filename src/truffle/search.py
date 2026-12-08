@@ -1,6 +1,7 @@
 """The search language (README "Search"; D12, D16, D34, D39): every space-separated term
-must match.  word = fuzzy, split only at separators; 'word = exact; * ? = pattern over a
-whole column; field:value; ping:/ssh:/is:; -term excludes; a|b = either, inside one term."""
+must match.  word = every piece starts a segment (ab12s34 = ab-12-s34-..); ~word = the
+old loose match; 'word = exact; * ? = pattern over a whole column; field:value;
+ping:/ssh:/is:; -term excludes; a|b = either, inside one term."""
 
 import fnmatch
 
@@ -14,10 +15,12 @@ STATE_FIELDS = ("is", "ping", "ssh")
 
 # -- fuzzy words ---------------------------------------------------------------
 
-def anchored_positions(pattern, segments):
-    """The positions where pattern covers the text, or None.  The first chunk may sit
-    anywhere in a segment, every later one must START a later segment (D39): bc01 finds
-    ber-core-01, w4 does not find wx-x4-sxx-xx."""
+def anchored_positions(pattern, segments, loose=False):
+    """The positions where pattern covers the text, or None.  Every chunk must START a
+    segment, each a later one than the chunk before (review 2026-12-06: the names follow
+    xx-00-s00-??, so a piece buried inside a segment is never what was meant): bc01 finds
+    ber-core-01, ab12s34 finds ab-12-s34-w4, b12 and 34 do not.  loose: the first chunk
+    may sit anywhere in a segment, as before (D39) - the ~word search."""
     failed = set()
 
     def cover(pi, si, first):
@@ -27,7 +30,7 @@ def anchored_positions(pattern, segments):
             return None
         for s in range(si, len(segments)):
             offset, part = segments[s]
-            for o in (range(len(part)) if first else (0,)):
+            for o in (range(len(part)) if first and loose else (0,)):
                 longest = min(len(part) - o, len(pattern) - pi)
                 for length in range(longest, 0, -1):     # longest chunk first: tighter match
                     if part[o:o + length] == pattern[pi:pi + length]:
@@ -54,29 +57,40 @@ def score_positions(text, positions):
     return score
 
 
-def fuzzy_match(pattern, text, segments=None):
-    """(score, positions) or None, both strings lower case.  Written together = found
-    anywhere and best; otherwise anchored_positions.  segments: precomputed, hot path."""
+def written_together(pattern, text, loose=False):
+    """Where pattern stands in text as typed: at the start of a segment, or (loose)
+    anywhere.  -1 when it does not."""
     i = text.find(pattern)
+    while i > 0 and not loose and text[i - 1] not in BOUNDARY:
+        i = text.find(pattern, i + 1)
+    return i
+
+
+def fuzzy_match(pattern, text, segments=None, loose=False):
+    """(score, positions) or None, both strings lower case.  Written together from a
+    segment start = best; otherwise anchored_positions.  loose: written together
+    anywhere, and the first piece anywhere in a segment (~word).  segments: precomputed,
+    hot path."""
+    i = written_together(pattern, text, loose)
     if i >= 0:                                   # written together: always the best match
         bonus = 30 if i == 0 or text[i - 1] in BOUNDARY else 0
         return 1000 + 2 * len(pattern) + bonus, tuple(range(i, i + len(pattern)))
     squeezed = pattern.translate(NO_BOUNDARY)
     if not squeezed or not set(squeezed) <= set(text):
         return None                              # nothing to search for, or a letter is missing
-    positions = anchored_positions(squeezed, segments_of(text) if segments is None else segments)
+    positions = anchored_positions(squeezed, segments_of(text) if segments is None else segments, loose)
     if positions is None:
         return None
     return score_positions(text, positions), tuple(positions)
 
 
-def fuzzy_term(word):
+def fuzzy_term(word, loose=False):
     """Test for one search word: the best-matching visible column wins.  The test
     returns (score, column, positions) or None."""
     def test(d):
         best = None
         for i, cell in enumerate(d.lcells):
-            m = fuzzy_match(word, cell, d.lsegments[i])
+            m = fuzzy_match(word, cell, d.lsegments[i], loose)
             if m and (best is None or m[0] > best[0]):
                 best = (m[0], i, m[1])
         return best
@@ -155,6 +169,8 @@ def exact_term(token, fields, status, recent, marked=(), exact=False):
     name, sep, value = token.partition(":")
     if sep:
         if name == "is":
+            if value == "saved":                 # your own devices (D55)
+                return lambda d: d.origin == "saved"
             collection = {"recent": recent, "marked": marked}.get(value)
             if collection is not None:
                 return lambda d: d.key in collection
@@ -203,25 +219,41 @@ def alternatives(token, fields):
 
 # -- the whole query -----------------------------------------------------------
 
-def compile_query(query, fields, status, recent, marked):
+def layout_term(name, layouts):
+    """@name: the devices of that saved pane layout (^P).  An unknown name finds none."""
+    members = set(k.lower() for k in (layouts or {}).get(name, ()))
+    return lambda d: d.key.lower() in members
+
+
+def layout_name(token, layouts):
+    """The saved layout an @word names (case ignored), or the word itself when none."""
+    word = token[1:]
+    return next((n for n in (layouts or {}) if n.lower() == word), word)
+
+
+def compile_query(query, fields, status, recent, marked, layouts=None):
     """The query -> [(negate, [(fuzzy, test), ...])]: one entry per term, ALL must hold,
     and inside a term ANY alternative."""
     terms = []
     for token in query.lower().split():
-        if token.strip("'-|") == "":                 # just started typing a term: no filter yet
+        if token.strip("'-|~@") == "":               # just started typing a term: no filter yet
             continue
         negate = len(token) > 1 and token.startswith("-")
         if negate:
             token = token[1:]
         alts = []
         for alt in alternatives(token, fields):
-            if alt.startswith("'") and len(alt) > 1:
+            if alt.startswith("@") and len(alt) > 1:
+                alts.append((False, layout_term(layout_name(alt, layouts), layouts)))
+            elif alt.startswith("'") and len(alt) > 1:
                 alts.append((False, exact_term(alt[1:], fields, status, recent, marked, exact=True)))
             elif known_field(alt, fields) or (negate and not has_wildcard(alt)):
                 # an excluded word stays exact: a fuzzy exclude hides far too much (D16)
                 alts.append((False, exact_term(alt, fields, status, recent, marked, exact=negate)))
             elif has_wildcard(alt):
                 alts.append((False, glob_term(alt)))
+            elif alt.startswith("~") and len(alt) > 1:
+                alts.append((True, fuzzy_term(alt[1:], loose=True)))
             else:
                 alts.append((True, fuzzy_term(alt)))
         if alts:
@@ -252,10 +284,11 @@ def match_device(d, terms):
 
 
 def filter_devices(devices, query, fields=None, status=None, recent=None, found=None,
-                   marked=()):
+                   marked=(), layouts=None):
     """The devices matching every term, in their order.  status: {"ping": {host: state}, ...};
-    found (a dict) receives device -> (score, {column: positions}) of fuzzy words."""
-    terms = compile_query(query, fields or {}, status or {}, recent or {}, marked)
+    found (a dict) receives device -> (score, {column: positions}) of fuzzy words;
+    layouts: {name: [device key, ...]} for @name."""
+    terms = compile_query(query, fields or {}, status or {}, recent or {}, marked, layouts)
     if not terms:
         return list(devices)
     out = []
@@ -269,11 +302,25 @@ def filter_devices(devices, query, fields=None, status=None, recent=None, found=
     return out
 
 
-def default_order(view, query, recent, found=None):
-    """Order without a chosen sort column: newest first for is:recent; with fuzzy words
-    the best matches first; otherwise the CSV order."""
-    if "is:recent" in query.lower().split():
+def single_layout(query, layouts):
+    """The layout name when the whole search is one @name of a saved layout, else None."""
+    words = query.lower().split()
+    if len(words) != 1 or not words[0].startswith("@"):
+        return None
+    name = layout_name(words[0], layouts)
+    return name if name in (layouts or {}) else None
+
+
+def default_order(view, query, recent, found=None, layouts=None):
+    """The order of the list: newest first for is:recent; a layout's own (pane) order for
+    @name alone; with fuzzy words the best matches first; otherwise the CSV order."""
+    words = query.lower().split()
+    if "is:recent" in words:
         return sorted(view, key=lambda d: recent.get(d.key, 0), reverse=True)
+    name = single_layout(query, layouts)
+    if name is not None:
+        order = dict((k.lower(), i) for i, k in enumerate(layouts[name]))
+        return sorted(view, key=lambda d: order.get(d.key.lower(), len(order)))
     if found:
         view = sorted(view, key=lambda d: -found.get(d, (0,))[0])    # stable: CSV order on ties
     return view

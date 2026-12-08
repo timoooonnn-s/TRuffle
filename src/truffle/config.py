@@ -7,6 +7,7 @@ import locale
 import os
 import re
 import shlex
+import shutil
 import time
 
 from . import INSTALL_DIR
@@ -19,26 +20,31 @@ CONFIG_SECTION = "truffle"
 # day, 0 = until exit.  Expiry never touches a running session or tmux pane.
 PASSWORD_LIFETIME_MINUTES = 600
 
+# How many MB of session logs the cleanup at start lets pile up (truffle.conf: log_max_mb):
+# past it the oldest go.  Age alone (log_keep_days) does not stop a flood.  0 = no limit.
+LOG_MAX_MB = 500
+
 DEFAULTS = {
     "data": "data.csv",
     "columns": "Name, IP, subnet, aliases:Alias, comment",
     "user": "",
     "ssh_command": "ssh",
     "ssh_options": "",
-    "connect_timeout": "10",
     "session_log": "no",
-    "log_dir": "~/.local/state/truffle/logs",
+    "log_dir": "",              # unset: <state_dir>/logs, so it follows state_dir
     "log_keep_days": "180",
+    "log_max_mb": str(LOG_MAX_MB),
     "state_dir": "",
-    "ping_timeout": "1",
     "password_lifetime": str(PASSWORD_LIFETIME_MINUTES),
     "charset": "auto",
     "tmux": "yes",
     "console_hosts": "*-*-ts?-*",
-    "console_login": "{user}:{port}",
-    "console_port_base": "7000",
-    "console_login_wait": "240",
 }
+# Options the config review of 2026-12-06 took out: now fixed values (the Config defaults
+# below) or gone with their feature.  An old truffle.conf that still sets one keeps
+# working - the value is ignored, and `truffle --check` says so.
+RETIRED_OPTIONS = ("data_max_age_days", "manual_user", "ssh_fallback", "connect_timeout", "ping_timeout",
+                   "tmux_history", "tmux_mouse", "console_login", "console_port_base", "console_login_wait")
 PATH_OPTIONS = ("data", "log_dir", "state_dir")       # relative = relative to the file that set it
 CHARSET_SETTINGS = ("auto", "unicode", "ascii")
 
@@ -49,27 +55,31 @@ class ConfigError(Exception):
 
 @dataclasses.dataclass
 class Config:
-    """The resolved settings.  The Ctrl-G screen changes session_log, debug, tmux and
-    charset_setting while TRuffle runs; nothing is ever written back to truffle.conf."""
+    """The resolved settings.  The Ctrl-G screen changes session_log and debug while
+    TRuffle runs; nothing is ever written back to truffle.conf."""
     files: list                 # the config files that were read, in order
-    data: str                   # the switch list
+    data: str                   # the device list
     columns: list               # [(CSV header, table label)]
     user: str
     ssh_command: list
     ssh_options: list
-    connect_timeout: int
     session_log: bool
-    log_dir: str
+    log_dir: str                # unset in truffle.conf: <state_dir>/logs
     log_keep_days: int          # session logs older than this are deleted at start, 0 = never
+    log_max_mb: int             # past this the oldest session logs go at start, 0 = no limit
     state_dir: str
-    ping_timeout: int
     password_lifetime: int      # minutes, 0 = until TRuffle exits
     charset_setting: str        # auto / unicode / ascii
     tmux: bool
     console_hosts: list         # lower-case name patterns of terminal servers
-    console_login: str          # "{user}:{port}"
-    console_port_base: int
-    console_login_wait: int
+    # Fixed since the config review (2026-12-06) - no longer in truffle.conf:
+    connect_timeout: int = 10           # seconds for a device to answer the ssh connection
+    ping_timeout: int = 1               # seconds for a ping reply
+    tmux_history: int = 20000           # scrollback lines per TRuffle tmux pane
+    console_login: str = "{user}:{port}"    # the terminal-server login: timmy + line 12 -> timmy:7012
+    console_port_base: int = 7000
+    console_login_wait: int = 240       # seconds for a device behind a terminal server to answer
+    retired: list = dataclasses.field(default_factory=list)    # retired options truffle.conf still sets
     debug: bool = False
     config_file: str = None     # --config FILE, passed on to tmux panes
     started: float = dataclasses.field(default_factory=time.time)   # logs since then are "this session's"
@@ -143,8 +153,8 @@ def user_config_path():
 
 def read_config_files(paths):
     """Merge the [truffle] sections of the files that exist.  Returns (raw values, the
-    folder each path option was set in, files read)."""
-    raw, bases, read = dict(DEFAULTS), {}, []
+    folder each path option was set in, files read, retired options that were set)."""
+    raw, bases, read, retired = dict(DEFAULTS), {}, [], []
     for path in paths:
         if not os.path.isfile(path):
             continue
@@ -157,19 +167,37 @@ def read_config_files(paths):
         if not parser.has_section(CONFIG_SECTION):
             raise ConfigError("%s: missing the [%s] section" % (path, CONFIG_SECTION))
         for key, value in parser.items(CONFIG_SECTION):
+            if key in RETIRED_OPTIONS:
+                retired.append("%s: %s" % (path, key))
+                continue
             if key not in DEFAULTS:
                 raise ConfigError("%s: unknown option '%s'" % (path, key))
             raw[key] = value.strip()
             if key in PATH_OPTIONS:
                 bases[key] = os.path.dirname(os.path.abspath(path))
         read.append(path)
-    return raw, bases, read
+    return raw, bases, read, retired
 
 
 def resolve_path(value, base):
     """~ is expanded; a relative path is relative to `base`, NEVER the current directory
     (D7) - otherwise it depends on where truffle happened to be started."""
     return os.path.normpath(os.path.join(base, os.path.expanduser(value)))
+
+
+def command_words(value, program=False):
+    """A command line from truffle.conf as argv words, split like a shell does.
+
+    A value wrapped in quotes as a whole - `ssh_command = "ct ssh"` - is how many config
+    formats write a value with a space, and it means the same as without the quotes: it
+    used to become ONE program called "ct ssh", which does not exist (D52).  Only a
+    program that really has a space in its path stays one word."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'" and value[0] not in value[1:-1]:
+        inner = value[1:-1].strip()
+        if not (program and any(c.isspace() for c in inner) and shutil.which(inner)):
+            value = inner
+    return shlex.split(value)
 
 
 def load_config(args):
@@ -180,7 +208,7 @@ def load_config(args):
         if not os.path.isfile(args.config):
             raise ConfigError("config file not found: %s" % args.config)
         paths.append(args.config)
-    raw, bases, files = read_config_files(paths)
+    raw, bases, files, retired = read_config_files(paths)
 
     data = resolve_path(raw["data"] or DEFAULTS["data"], bases.get("data", INSTALL_DIR))
     if args.data:
@@ -188,20 +216,22 @@ def load_config(args):
     state_home = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
     state_dir = (resolve_path(raw["state_dir"], bases.get("state_dir", INSTALL_DIR)) if raw["state_dir"]
                  else os.path.join(state_home, "truffle"))
+    # Unset, the session logs live in the state folder: XDG_STATE_HOME and `state_dir`
+    # then move them too.  The old hard-coded default moved the state and left the logs
+    # behind in ~/.local/state/truffle/logs.
+    log_dir = (resolve_path(raw["log_dir"], bases.get("log_dir", INSTALL_DIR)) if raw["log_dir"]
+               else os.path.join(state_dir, "logs"))
     user = raw["user"] or default_user()
     if user and not valid_user(user):
         raise ConfigError("user: '%s' is not a valid user name" % user)
     try:
-        ssh_command = shlex.split(raw["ssh_command"]) or ["ssh"]
-        ssh_options = shlex.split(raw["ssh_options"])
+        ssh_command = command_words(raw["ssh_command"], program=True) or ["ssh"]
+        ssh_options = command_words(raw["ssh_options"])
     except ValueError as e:
         raise ConfigError("ssh_command/ssh_options: %s" % e)
     charset = "ascii" if args.ascii else (raw["charset"] or "auto").lower()
     if charset not in CHARSET_SETTINGS:
         raise ConfigError("charset: use auto, unicode or ascii")
-    console_login = raw["console_login"] or DEFAULTS["console_login"]
-    if "{port}" not in console_login or re.search(r"\{(?!user\}|port\})", console_login):
-        raise ConfigError("console_login: use {user} and {port}, e.g. {user}:{port}")
 
     return Config(
         files=files,
@@ -210,19 +240,16 @@ def load_config(args):
         user=user,
         ssh_command=ssh_command,
         ssh_options=ssh_options,
-        connect_timeout=parse_int(raw["connect_timeout"], "connect_timeout", 1, 300),
         session_log=args.log or parse_bool(raw["session_log"], "session_log"),
-        log_dir=resolve_path(raw["log_dir"], bases.get("log_dir", INSTALL_DIR)),
+        log_dir=log_dir,
         log_keep_days=parse_int(raw["log_keep_days"], "log_keep_days", 0, 3650),
+        log_max_mb=parse_int(raw["log_max_mb"], "log_max_mb", 0, 1000000),
         state_dir=state_dir,
-        ping_timeout=parse_int(raw["ping_timeout"], "ping_timeout", 1, 30),
         password_lifetime=parse_int(raw["password_lifetime"], "password_lifetime", 0, 1440),
         charset_setting=charset,
         tmux=parse_bool(raw["tmux"], "tmux"),
         console_hosts=[p.lower() for p in re.split(r"[\s,]+", raw["console_hosts"]) if p],
-        console_login=console_login,
-        console_port_base=parse_int(raw["console_port_base"], "console_port_base", 0, 65000),
-        console_login_wait=parse_int(raw["console_login_wait"], "console_login_wait", 10, 900),
+        retired=retired,
         debug=args.debug,
         config_file=args.config,
     )

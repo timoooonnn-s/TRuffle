@@ -32,5 +32,96 @@ class TestPasswordLifetime(unittest.TestCase):
         self.assertEqual(credentials.minutes_text(45), "45 min")
 
 
+class TestLocalAccountForDevices(unittest.TestCase):
+    """D56: your devices set to local take the switches' local account - one login, held
+    next to yours, dropped alone when it was the one refused."""
+
+    def test_what_is_held_is_named_the_same_way_everywhere(self):
+        """Ctrl-G's row and the "... forgotten" message both name what is really held -
+        the row used to read "held  + local account", with a dangling +."""
+        c = credentials.Credentials(60)
+        self.assertEqual(c.held_names(), [])
+        c.set_local("labadmin", "lab123")
+        self.assertEqual(c.held_names(), ["local account"])
+        c.set_own("timmy", "secret")
+        c.set_server("labts", "lab123")
+        self.assertEqual(c.held_names(), ["password", "local account", "terminal server account"])
+        self.assertEqual(credentials.join_words(c.held_names()).capitalize(),
+                         "Password, local account and terminal server account")
+        self.assertEqual(credentials.join_words(["password"]), "password")
+        self.assertEqual(credentials.join_words([]), "")
+
+    def test_refused_it_goes_alone(self):
+        c = credentials.Credentials(60)
+        c.set_own("timmy", "secret")
+        c.set_local("labadmin", "lab123")
+        c.forget_login(c.local)                        # it was refused
+        self.assertIsNone(c.local)
+        self.assertIsNotNone(c.own)
+        self.assertEqual(c.last_local_user, "labadmin")
+
+    def test_a_pane_failure_on_a_radius_device_keeps_the_local_accounts(self):
+        """D54's rule both ways round: the RADIUS password that failed went, and used to
+        take the switches' local account and the terminal server's with it."""
+        c = credentials.Credentials(60)
+        c.set_own("timmy", "wrong")
+        c.set_local("labadmin", "lab123")
+        c.set_server("labts", "lab123")
+        self.assertTrue(c.forget_if_older(c.own.typed_at))
+        self.assertIsNone(c.own)
+        self.assertIsNotNone(c.local)
+        self.assertIsNotNone(c.server)
+
+    def test_expiry_names_exactly_what_it_dropped(self):
+        """Each login expires on its own clock, so a just-typed local account survives
+        the password typed ten hours ago - and `expire` says what really went."""
+        c = credentials.Credentials(60)
+        c.set_own("timmy", "secret")
+        c.set_local("labadmin", "lab123")
+        c.local.typed_at = c.own.typed_at + 59 * 60
+        self.assertEqual(c.expire(c.own.typed_at + 61 * 60), ["password"])
+        self.assertIsNone(c.own)
+        self.assertIsNotNone(c.local)
+
+    def test_a_pane_failure_drops_only_it(self):
+        c = credentials.Credentials(60)
+        c.set_own("timmy", "secret")
+        c.set_local("labadmin", "lab123")
+        self.assertFalse(c.forget_local_if_older(c.local.typed_at - 1))
+        self.assertTrue(c.forget_local_if_older(c.local.typed_at))
+        self.assertIsNone(c.local)
+        self.assertIsNotNone(c.own)
+
+
+class TestTerminalServerAccount(unittest.TestCase):
+    """D54: a lab terminal server's own local account, held next to yours."""
+
+    def test_held_and_forgotten_with_the_others(self):
+        c = credentials.Credentials(600)
+        self.assertFalse(c.held)
+        c.set_server("labts", "lab123")
+        self.assertTrue(c.held)
+        self.assertEqual(c.last_server_user, "labts")
+        c.set_own("timmy", "secret")
+        c.forget()                                   # Ctrl-G p: everything goes
+        self.assertIsNone(c.server)
+        self.assertEqual(c.last_server_user, "labts")   # pre-filled next time
+
+    def test_it_expires_like_the_password(self):
+        c = credentials.Credentials(60)
+        c.set_server("labts", "lab123")
+        self.assertEqual(c.expire(c.server.typed_at + 61 * 60), ["terminal server account"])
+        self.assertIsNone(c.server)
+
+    def test_a_pane_failure_drops_only_the_account_it_used(self):
+        c = credentials.Credentials(600)
+        c.set_own("timmy", "secret")
+        c.set_server("labts", "wrong")
+        self.assertFalse(c.forget_server_if_older(c.server.typed_at - 5))     # typed again since
+        self.assertTrue(c.forget_server_if_older(c.server.typed_at + 1))
+        self.assertIsNone(c.server)
+        self.assertIsNotNone(c.own)                  # your RADIUS password was not the wrong one
+
+
 if __name__ == "__main__":
     unittest.main()

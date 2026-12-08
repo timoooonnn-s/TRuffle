@@ -21,6 +21,10 @@ from truffle.console import ConsoleLogin
 from truffle.terminal import Notes
 
 
+HANGS = "10.99.0.4"            # fake_ssh: hangs while connecting until it is killed
+STALLS = "10.99.0.20"          # fake_ssh: takes the password, then nothing comes back
+
+
 class User(threading.Thread):
     """Waits for each expected text, then types the answer. Records everything shown."""
 
@@ -75,16 +79,17 @@ class PtyTest(unittest.TestCase):
                 pass
         shutil.rmtree(self.home)
 
-    def session(self, host, password, script=(), one_try=True, typeahead=None, user="timmy", console=None):
-        argv = [sys.executable, FAKE_SSH, "-l", user]
-        if one_try:
-            argv += ["-o", "NumberOfPasswordPrompts=1"]
+    def session(self, host, password, script=(), one_try=True, typeahead=None, user="timmy", console=None,
+                argv=None):
+        """argv: the whole command as TRuffle builds it (ends in -- host); default: fake ssh."""
+        if argv is None:
+            argv = [sys.executable, FAKE_SSH, "-l", user] + (["-o", "NumberOfPasswordPrompts=1"] if one_try else [])
+            argv += ["--", host]
         user = User(self.master, list(script))
         if typeahead:
             os.write(self.master, typeahead)
         user.start()
-        result = session.run_session(argv + ["--", host], password, in_fd=self.slave, out_fd=self.slave,
-                                console=console)
+        result = session.run_session(argv, password, in_fd=self.slave, out_fd=self.slave, console=console)
         user.finished = True
         user.join(2)
         self.assertIsNone(user.error, user.transcript)
@@ -92,6 +97,83 @@ class PtyTest(unittest.TestCase):
 
 
 class SessionTest(PtyTest):
+
+    def test_a_wrapper_from_the_config_in_quotes(self):
+        """D52: `ssh_command = "ct ssh"` (Ruffy's wrapper) - the whole login, end to end,
+        through the argv TRuffle builds from truffle.conf."""
+        from support import args
+        from truffle import config
+        wrapper = os.path.join(self.home, "ct")
+        with open(wrapper, "w") as f:
+            f.write("#!/bin/sh\nexec \"$@\"\n")             # runs the command it is given, like ct
+        os.chmod(wrapper, 0o755)
+        conf = os.path.join(self.home, "t.conf")
+        with open(conf, "w") as f:
+            f.write('[truffle]\nssh_command = "%s %s %s"\n' % (wrapper, sys.executable, FAKE_SSH))
+        cfg = config.load_config(args(config=conf))
+        self.assertEqual(cfg.ssh_command, [wrapper, sys.executable, FAKE_SSH])
+        argv = session.build_ssh_argv(cfg, "timmy", "10.99.0.1", inject_password=True)
+        r, out = self.session("10.99.0.1", "secret", [("FAKE-SW:1>", "exit\r")], argv=argv)
+        self.assertTrue(r.password_sent)
+        self.assertTrue(r.started)
+        self.assertFalse(r.failed)
+
+    def relayed(self, host, user="timmy", one_try=True):
+        """argv through a `ct` that runs ssh on a terminal of its own and relays it, the
+        way `script`, `expect` or Python's pty.spawn do (D53): ours is raw at once."""
+        wrapper = os.path.join(self.home, "ct")
+        with open(wrapper, "w") as f:
+            f.write("#!%s\nimport pty, sys\nsys.exit(pty.spawn(sys.argv[1:]) >> 8)\n" % sys.executable)
+        os.chmod(wrapper, 0o755)
+        argv = [wrapper, sys.executable, FAKE_SSH, "-l", user]
+        return argv + (["-o", "NumberOfPasswordPrompts=1"] if one_try else []) + ["--", host]
+
+    def test_a_wrapper_that_relays_ssh_gets_the_password(self):
+        """D53, Ruffy's field report: through `ct ssh` the password was never typed - the
+        wrapper made the terminal raw at once, which read as "session started"."""
+        r, out = self.session("10.99.0.1", "secret", [("FAKE-SW:1>", "exit\r")], argv=self.relayed("10.99.0.1"))
+        self.assertTrue(r.password_sent, r.events)
+        self.assertTrue(r.started)
+        self.assertFalse(r.failed)
+        self.assertEqual(out.count("secret"), 0)
+
+    def test_a_wrapper_that_relays_ssh_with_a_manual_login(self):
+        """D56 through D53's wrapper, and the guard on D58: TRuffle holds no password, so
+        you answer ssh's own prompt - and the switch's first line after that still has to
+        count as the session starting.  Raw mode cannot say it here (the wrapper was raw
+        from the start), and your typing must not break the detection either."""
+        r, out = self.session("10.99.0.1", None, [("password: ", "secret\r"), ("FAKE-SW:1>", "exit\r")],
+                              argv=self.relayed("10.99.0.1"), one_try=False)
+        self.assertTrue(r.prompt_seen)
+        self.assertFalse(r.password_sent)                  # you typed it, not TRuffle
+        self.assertTrue(r.user_typed)
+        self.assertTrue(r.started, r.events)
+        self.assertFalse(r.failed)
+        self.assertEqual(connect.attempt_outcome(r)[0], "ok")
+
+    def test_a_wrapper_that_relays_ssh_and_a_wrong_password(self):
+        r, _ = self.session("10.99.0.1", "wrong", argv=self.relayed("10.99.0.1"))
+        self.assertTrue(r.password_sent)
+        self.assertFalse(r.started)
+        self.assertTrue(r.auth_failed)
+        self.assertTrue(r.failed)
+
+    def test_a_wrapper_that_relays_ssh_and_a_banner_ending_in_password(self):
+        r, out = self.session("10.99.0.7", "secret", [("share your password:", "exit\r")],
+                              argv=self.relayed("10.99.0.7"))
+        self.assertTrue(r.started)
+        self.assertFalse(r.auth_failed)
+        self.assertFalse(r.failed)
+        self.assertEqual(out.count("secret"), 0)
+
+    def test_a_wrapper_that_relays_ssh_and_a_failed_connect(self):
+        r, _ = self.session("10.99.0.3", "secret", argv=self.relayed("10.99.0.3"))
+        self.assertFalse(r.started)
+        self.assertTrue(r.failed)
+
+    def test_plain_ssh_is_never_taken_for_a_relaying_wrapper(self):
+        self.assertFalse(session.is_wrapper(["/usr/bin/ssh", "-l", "timmy", "--", "sw1"]))
+        self.assertTrue(session.is_wrapper(["ct", "ssh", "-l", "timmy", "--", "sw1"]))
 
     def type_later(self, data, delay):
         """Type while ssh is still connecting (after run_session dropped the typeahead)."""
@@ -193,6 +275,60 @@ class SessionTest(PtyTest):
         self.assertEqual(state, "failed")
         self.assertIn("cancelled while connecting", reason)
 
+    def test_ctrl_c_through_a_relaying_wrapper_is_a_failure(self):
+        """The user's field report: Ctrl-C on a connect that is not going anywhere was
+        recorded as ok.  Through a wrapper that relays ssh (D53) the wrapper, not ssh, is
+        our child - and one that exits 0 after its ssh was interrupted made `failed` say
+        no before anything else was asked."""
+        self.type_later(b"\x03", 0.6)
+        r, _ = self.session(HANGS, "secret", argv=self.relayed(HANGS))
+        self.assertFalse(r.started)
+        self.assertEqual((r.exit_code, r.signal), (0, None))      # the wrapper's own clean exit
+        self.assertTrue(r.interrupt_typed)                        # what we DO know happened
+        self.assertTrue(r.cancelled)
+        self.assertTrue(r.failed, (r.exit_code, r.signal, r.events))
+        state, reason = connect.attempt_outcome(r)
+        self.assertEqual(state, "failed")
+        self.assertIn("cancelled while connecting", reason)
+
+    def test_ctrl_c_through_a_relaying_wrapper_without_a_password_is_a_failure(self):
+        """The same with a manual login (D56): nothing is typed for you, so the session
+        start can only come from the output - the wrapper's own lines are not it."""
+        self.type_later(b"\x03", 0.6)
+        r, _ = self.session(HANGS, None, argv=self.relayed(HANGS))
+        self.assertFalse(r.started, r.events)        # raw mode alone is not a session here
+        self.assertTrue(r.cancelled)
+        self.assertTrue(r.failed, (r.exit_code, r.signal, r.events))
+        state, reason = connect.attempt_outcome(r)
+        self.assertEqual(state, "failed")
+        self.assertIn("cancelled while connecting", reason)
+
+    def test_ctrl_c_after_the_password_went_in_is_still_a_failure(self):
+        """The switch's RADIUS server is away: TRuffle typed the password, nothing comes
+        back, you press Ctrl-C.  A prompt WAS seen here, so only the interrupt itself says
+        the output cannot be trusted any more - the echoed "^C" was read as the first line
+        after the login (Ctrl-C and an Enter behind it, the way one presses them when
+        nothing is happening: that is what completes the echoed line)."""
+        self.type_later(b"\x03\r", 1.0)
+        r, _ = self.session(STALLS, "secret", argv=self.relayed(STALLS))
+        self.assertTrue(r.password_sent, r.events)
+        self.assertTrue(r.prompt_seen)
+        self.assertFalse(r.started, r.events)
+        self.assertTrue(r.interrupt_typed)
+        self.assertTrue(r.failed)
+        self.assertIn("cancelled while connecting", connect.attempt_outcome(r)[1])
+
+    def test_typing_into_a_connect_that_asked_nothing_is_no_session_start(self):
+        """Your keystrokes come back as output.  Through a relaying wrapper a typed line
+        was read as "a line after the login that is not ssh's" (D53) and made a connect
+        that never answered look like a login."""
+        self.type_later(b"hello\r", 0.6)
+        self.type_later(b"\x03", 1.2)
+        r, out = self.session(HANGS, None, argv=self.relayed(HANGS))
+        self.assertIn("hello", out)                  # it was echoed back to us ...
+        self.assertFalse(r.started, r.events)        # ... and proves nothing
+        self.assertTrue(r.failed)
+
     def test_manual_login_logout_is_not_a_failure(self):
         """No stored password (or the prompt was missed): the user types it by hand, and
         the switch exits 255 on logout."""
@@ -222,6 +358,35 @@ class SessionTest(PtyTest):
         r, _ = self.session("10.99.0.2", "secret")
         self.assertTrue(r.hostkey_changed)
         self.assertEqual(r.known_hosts, kh)
+
+
+class SessionOutcomeTest(unittest.TestCase):
+    """The rules the SSH column is built from, on a SessionResult alone."""
+
+    def result(self, **kw):
+        r = session.SessionResult()
+        r.exit_code, r.last_line = 143, ""        # SIGTERM, as Ctrl-Q sends it
+        for key, value in kw.items():
+            setattr(r, key, value)
+        return r
+
+    def test_ctrl_q_before_the_session_started_is_not_a_successful_login(self):
+        """`console_closed` short-circuited `failed` without asking `started`, so Ctrl-Q
+        on a terminal server while ssh was still connecting wrote ssh: ok and put the
+        device in is:recent.  It is a cancel, like Ctrl-C while connecting."""
+        early = self.result(console_closed=True, started=False)
+        self.assertTrue(early.failed)
+        self.assertTrue(early.cancelled)
+        self.assertEqual(connect.attempt_outcome(early)[0], "failed")
+        self.assertIn("cancelled while connecting", connect.attempt_outcome(early)[1])
+
+    def test_ctrl_q_after_the_session_started_is_a_logout(self):
+        """How a console session ends (D51): exit 255 from the terminal server included."""
+        for code in (0, 255, 143):
+            closed = self.result(console_closed=True, started=True, exit_code=code)
+            self.assertFalse(closed.failed, code)
+            self.assertFalse(closed.cancelled, code)
+            self.assertEqual(connect.attempt_outcome(closed)[0], "ok", code)
 
 
 class ConsoleSessionTest(PtyTest):
@@ -298,6 +463,144 @@ class RemoveHostKeyTest(unittest.TestCase):
             self.assertFalse(connect.remove_host_key("10.99.0.2", os.path.join(tmp, "missing"))[0])
         finally:
             shutil.rmtree(tmp)
+
+
+class WrapperFallbackTest(PtyTest):
+    """D61: when `ssh_command` cannot be RUN, fall back to the plain ssh TRuffle would
+    normally use.  `ct` is chromaterm - pip-installed, so in the field it goes missing from
+    a jump host's PATH and the only thing the fallback costs is the colours."""
+
+    def result(self, **kw):
+        """A SessionResult with just the fields the decision reads."""
+        r = session.SessionResult()
+        r.exit_code, r.last_line = 255, ""
+        for key, value in kw.items():
+            setattr(r, key, value)
+        return r
+
+    def test_a_wrapper_that_cannot_be_run_is_recognised_through_a_real_pty(self):
+        """The signature the fallback keys on, taken from an exec that really failed -
+        not from a hand-built result that could drift away from reality."""
+        missing = os.path.join(self.home, "no-such-ct")
+        argv = [missing, "ssh", "-l", "timmy", "--", "10.99.0.1"]
+        r, _ = self.session("10.99.0.1", "secret", argv=argv)
+        self.assertEqual(r.exit_code, 127)
+        self.assertFalse(r.started)
+        self.assertFalse(r.password_sent)                 # nothing reached any device
+        self.assertTrue(r.last_line.startswith(session.CANNOT_RUN), r.last_line)
+        self.assertIn(missing, r.last_line)
+        self.assertTrue(session.wrapper_could_not_run(argv, r))
+
+    def test_a_wrapper_with_a_broken_shebang_counts_too(self):
+        """Chromaterm in a venv that was deleted: the file is there and executable, its
+        interpreter is not - exec fails exactly as it does for a missing file."""
+        ct = os.path.join(self.home, "ct-broken-venv")
+        with open(ct, "w") as f:
+            f.write("#!/no/such/venv/bin/python3\nprint('never runs')\n")
+        os.chmod(ct, 0o755)
+        argv = [ct, "ssh", "-l", "timmy", "--", "10.99.0.1"]
+        r, _ = self.session("10.99.0.1", "secret", argv=argv)
+        self.assertEqual(r.exit_code, 127)
+        self.assertTrue(session.wrapper_could_not_run(argv, r), r.last_line)
+
+    def test_what_never_counts_as_the_wrappers_fault(self):
+        """The whole point of the narrow rule.  Each of these is about the DEVICE or about
+        you, and a second connect would be wrong - a refused password most of all: it would
+        be a second password attempt, which NumberOfPasswordPrompts=1 exists to prevent."""
+        ct = ["ct", "ssh"]
+        cases = [
+            ("a refused password", self.result(exit_code=255, auth_failed=True, password_sent=True,
+                                               last_line="Permission denied (publickey).")),
+            ("a password sent, then exec-looking noise", self.result(
+                exit_code=127, password_sent=True, last_line=session.CANNOT_RUN + "x")),
+            ("a session that started", self.result(exit_code=127, started=True,
+                                                   last_line=session.CANNOT_RUN + "x")),
+            ("Ctrl-C while connecting", self.result(exit_code=130, interrupt_typed=True,
+                                                    last_line="^C")),
+            ("a connection that timed out", self.result(exit_code=255,
+                                                        last_line="ssh: connect to host ... timed out")),
+            ("the wrapper's own refusal", self.result(exit_code=1,
+                                                      last_line="ct: not logged in - run ct login")),
+            ("a host key that changed", self.result(exit_code=255, hostkey_changed=True,
+                                                    last_line="Host key verification failed.")),
+        ]
+        for label, r in cases:
+            self.assertFalse(session.wrapper_could_not_run(ct, r), label)
+        # ... and plain ssh has nothing to fall back TO, whatever it says
+        plain = self.result(exit_code=127, last_line=session.CANNOT_RUN + "ssh: no such file")
+        self.assertFalse(session.wrapper_could_not_run(["ssh"], plain))
+        self.assertTrue(session.not_plain_ssh(["ct", "ssh"]))
+        self.assertTrue(session.not_plain_ssh(["/opt/my tools/ssh"]))     # D52's space exception
+        self.assertFalse(session.not_plain_ssh(["ssh"]))
+
+    def test_the_fallback_argv_is_the_plain_ssh_with_the_same_options(self):
+        """Only `ssh_command` is dropped.  `ssh_options` are ssh's own - a ProxyCommand or
+        a KexAlgorithms for an old switch has nothing to do with the wrapper."""
+        from support import args
+        from truffle import config
+        conf = os.path.join(self.home, "f.conf")
+        with open(conf, "w") as f:
+            f.write('[truffle]\nssh_command = "ct ssh"\nssh_options = -o KexAlgorithms=+x\n')
+        cfg = config.load_config(args(config=conf))
+        with_ct = session.build_ssh_argv(cfg, "timmy", "10.0.0.1", inject_password=True)
+        plain = session.build_ssh_argv(cfg, "timmy", "10.0.0.1", inject_password=True,
+                                       command=session.PLAIN_SSH)
+        self.assertEqual(with_ct[:2], ["ct", "ssh"])
+        self.assertEqual(plain[0], "ssh")
+        self.assertEqual(with_ct[2:], plain[1:])              # everything else identical
+        self.assertIn("-o", plain)
+        self.assertIn("KexAlgorithms=+x", plain)
+
+    def flow(self, exit_code=127, last_line=None):
+        """ssh_flow with run_session stubbed: what it DECIDES, without a connection.
+        Returns (the argv of every attempt, the notes written, the last result)."""
+        from support import args
+        from truffle import config
+        conf = os.path.join(self.home, "s.conf")
+        with open(conf, "w") as f:
+            f.write('[truffle]\nssh_command = "ct ssh"\n')
+        cfg = config.load_config(args(config=conf))
+        tries, said = [], []
+
+        def fake_run_session(argv, password=None, log=None, console=None, **kw):
+            tries.append(argv)
+            r = session.SessionResult()
+            r.exit_code = exit_code
+            r.last_line = (session.CANNOT_RUN + "/usr/bin/ct: [Errno 2] No such file or directory"
+                           if last_line is None else last_line)
+            if len(tries) > 1:                 # the fallback attempt gets in
+                r.exit_code, r.started, r.last_line = 0, True, "FAKE-SW:1>"
+            return r
+
+        class FakeNotes(object):
+            def say(self, *lines):
+                said.extend(lines)
+
+            def ask(self, *lines):
+                raise AssertionError("the fallback asks nothing any more: %r" % (lines,))
+
+        old = connect.run_session
+        connect.run_session = fake_run_session
+        try:
+            result = connect.ssh_flow(cfg, "sw1", "10.0.0.1", "timmy", "secret",
+                                      FakeNotes(), lambda r: None)
+        finally:
+            connect.run_session = old
+        return tries, said, result
+
+    def test_a_wrapper_that_cannot_run_connects_with_plain_ssh_without_asking(self):
+        tries, said, result = self.flow()
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(tries[0][:2], ["ct", "ssh"])
+        self.assertEqual(tries[1][0], "ssh")
+        self.assertTrue(any("ct could not be run" in line for line in said), said)
+        self.assertEqual(connect.attempt_outcome(result),
+                         ("ok", "connected with plain ssh - ct could not be run"))
+
+    def test_a_failed_connection_is_never_retried(self):
+        """The fallback must not turn a refused password into a second attempt."""
+        tries, _, _ = self.flow(exit_code=255, last_line="Permission denied (publickey,keyboard-interactive).")
+        self.assertEqual(len(tries), 1)
 
 
 if __name__ == "__main__":

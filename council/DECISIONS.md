@@ -1061,6 +1061,8 @@ A second full review of the package found 13 findings; all are fixed, each with 
 - 176 tests, Python 3.8 and 3.14.
 
 ## D47: The terminal server's login is always RADIUS - and now the screen says so (user, 2026-10-21)
+*Superseded in part by D54: lab terminal servers have a local account instead, so the terminal
+server's login is a choice again.*
 - User: "The terminal server itself ALWAYS has a working RADIUS, there is no local alternative."
   The code already did exactly that - the terminal server always got your own login, only the
   switch behind it followed `radius` / `local` / `manual` (checked end to end: `timmy:7003` +
@@ -1190,3 +1192,444 @@ the first version, not a limit, and the idea file said so.
   (the fake's line 3 takes only that account, so reaching its prompt proves it arrived).
 
 Code: +304 / -134 lines, net **+170** (estimated 200-240; the old one-server dialog was replaced, not extended).  Tests +116.  `VERSION` 2.2.0.  200 tests.
+
+## D52: `ssh_command = "ct ssh"` - quotes around a whole value (Ruffy, 2026-10-27)
+- Field report: Ruffy wanted the team wrapper `ct ssh` as the ssh command. Written into the Python code
+  it worked; in `truffle.conf` "it breaks with the empty space".  *Reproduced:* `ssh_command = ct ssh`
+  works, but `ssh_command = "ct ssh"` - the way many config formats want a value with a space - became
+  ONE program called `ct ssh`: `--check` said `ssh : NOT FOUND` and every connection failed.
+- *Fix:* `config.command_words` - a value wrapped in quotes **as a whole** means the same as without
+  them, for `ssh_command` and `ssh_options`.  Quotes *inside* a value still group words like a shell
+  (`-o "ProxyCommand=ssh -W %h:%p jump"`).  The one exception: a program that really has a space in its
+  path (`"/opt/my tools/ssh"`, found as one file) stays one word.
+- *Tester:* config cases for both options, the path-with-a-space exception, an unclosed quote, and a
+  whole login through a `ct`-style wrapper from a quoted config value; all checked to fail on 2.2.0.
+- `VERSION` 2.2.1.
+
+## D53: `ct ssh` - a wrapper that relays ssh on a terminal of its own (Ruffy, 2026-10-27)
+- Field report after D52: with `ssh_command = ct ssh` the password was never typed, and Enter gave an
+  error.  *Reproduced* with a wrapper built on Python's `pty.spawn` (like `script` or `expect`): the
+  wrapper switches TRuffle's terminal to **raw mode at once**, before ssh asks for anything.  Since
+  D45 raw mode means "session started", so TRuffle stopped watching for the password prompt; Enter
+  then sent an empty password -> `Permission denied`.  A wrapper that only `exec`s ssh never showed it.
+- *Fix (session.py):* when `ssh_command` is not ssh itself and the terminal turns raw **before any
+  password prompt** while a password waits to be typed, raw mode says nothing for this session.  The
+  prompt is still answered once (D3); the session counts as started at the first whole line after
+  the login that is neither a password prompt nor one of ssh's failures.  Plain `ssh` is untouched.
+- *Limit, accepted:* a relaying wrapper with key login and a stored password counts as started only
+  once you have typed something.  `--debug` names the case ("relays ssh").
+- *Tester:* login, wrong password (auth failed, password never typed twice), a banner ending in
+  "password:" and a failed connect, all through a relaying `ct`; they hang on 2.2.0 (the password is
+  never typed).  `VERSION` stays 2.2.1 (not released yet).
+
+## D54: A terminal server's own local account (user, 2026-10-28)
+- User: "Let me pick a local login for the terminal server itself too. Some lab terminal servers don't
+  have the RADIUS login but a local account."  Reverses D47's "always RADIUS" for those servers.
+- The console window: **Terminal server ‹ radius / local ›** above **Switch login**. `↑` `↓` / `Tab`
+  move between the lines and the two logins, `←` `→` change the one in focus (on a line still the
+  switch login - the habit since D42).  Typing digits on a login row goes back to the lines.
+- `local` asks for the terminal server's account once ("Local account · terminal server ..."), kept in
+  memory like the others (`Credentials.server`: same lifetime, `Ctrl-G` `p`, `ts local:` in the top
+  bar).  It is sent as `<account>:70NN`, through the same `console_login` template.
+- Your RADIUS login is asked only where something takes it: the terminal server (`radius`), the switch
+  (`radius`) or an ssh pane.  A lab with local accounts everywhere never asks for it.
+- A wrong password drops **only the login that failed**: the terminal server's account, not yours.  In
+  tmux, a pane's failure on a terminal server reached with its local account drops that account
+  (`Actions.local_servers`), never your RADIUS password.
+- Remembered **per terminal server** with its lines (a 4th field in `console`; rows from before read as
+  `radius`).  In the window it is one for all, like the switch login (D51); mixing a lab and a RADIUS
+  terminal server in one tmux session is rare - open them one after the other.
+- tmux: the console pane's ticket carries the terminal server's account **in place of** yours; an ssh
+  pane never gets it (TMUX-SECURITY.md).  `--pane-server-login local` only tells the pane which one,
+  for its note.  A ticket with no login at all answers `ERR no login` - the pane then asks ssh.
+- *Tester:* the saved choice (old rows too), the held account (expiry, forget, a pane failure drops only
+  it), the handover (console ticket only), the pane command, and three tmux UI runs against a fake
+  terminal server with a local account `labts` (one line + your login at the switch; local accounts
+  only - your login never asked; two console panes).  All fail on 2.2.1.
+- `VERSION` **2.3.0**.
+
+## D55: Addresses that are not in the list (user, 2026-10-29)
+- User: "Add the option to manually type and maybe also save an IP, if it isn't in the inventory. I'd
+  like this for on the go changes."  Asked and decided by the user: typed **in the search** (no extra
+  window), saved to **your own list** (never `data.csv`), and besides IPv4 also **hostnames with a dot**
+  and **`user@address`**.  Not IPv6.
+- *Typed:* when the whole search is one address (`inventory.typed_target`: a full IPv4 address, or a
+  hostname with a dot; `user@` in front if you like), the list gets a row of its own **on top, selected
+  on every keystroke** - typing `10.1.2.3` while `10.1.2.30` was selected must never connect there.  No
+  row when the address is in the list (that device is the row); a hostname only when nothing matches
+  (`sw1.lab` is more likely a search).  `ssh`, `ping`, `details` work; `Tab` refuses (save it first).
+- *Saved:* `Ctrl-N` asks a name (unique against the list and your devices) and writes
+  `~/.local/state/truffle/saved` (`host TAB name [TAB user]`, 0600, the state lock).  Saved devices join
+  the list with a `*`, are found by name and by `is:saved`, can be marked, and survive a restart - also
+  when the CSV cannot be read.  `Ctrl-N` on one forgets it (asks first).  Not `Ctrl-S`: the tty driver
+  eats it (XON/XOFF), like `Ctrl-O` (D29).  Rows TRuffle cannot use are skipped, never fixed up.
+- *`user@`:* that user's own login, asked once **per user** and kept like yours (`Credentials.others`,
+  same lifetime, `Ctrl-G` `p`); your own user name reuses your login.  A wrong one drops only that login.
+  In tmux the pane of a saved `user@` device gets that login on its ticket in place of yours
+  (`Handover(account_credentials=)`, `--pane-user` for the fallback), and a pane's failure there drops
+  only that login (`Actions.account_hosts`).  A terminal server refuses `user@`: its logins are in the
+  console window (D51, D54).
+- *Tester:* the address rules (searches that must stay searches), the saved file (replace, forget, bad
+  rows), the list (on top even inside 10.1.2.30, no row for a listed address, `is:saved`, marks, no
+  CSV), the held logins, the handover, and two tmux UI runs: type -> connect -> save -> restart ->
+  forget, and `labadmin@` alone and as a saved pane next to a normal switch.
+- `VERSION` **2.4.0**.
+
+## D56: Your own devices without RADIUS - local account or manual login (user, 2026-11-03)
+- User: "Add devices that don't have radius configured.  An alternative way of using another set of
+  credentials (local login) for those switches I want.  No extra steps for the normal login."  Asked and
+  decided by the user: chosen **in the save window**, with the **console's switch local account**, for
+  **your saved devices only** (`data.csv` devices always RADIUS) - and "also give me the option to
+  manually log in", **like the console window: radius / local / manual**.
+- *The window:* `Ctrl-N` gets **Login ‹ radius / local / manual ›** below the name (`←` `→`, typing on it
+  edits the name, like D54's).  `manual` shows a **User** line, pre-filled from the new `manual_user` in
+  `truffle.conf` (else `user`) - the user's "editable line, with a default in the cfg file".  `Ctrl-N` on
+  one of yours opens it again to **change** name and login; **`Ctrl-D`** there forgets it (asks first) -
+  `Ctrl-N` alone no longer forgets, a double press must not delete.
+- *local:* `Credentials.local`, the same account as for the switch behind a terminal server - asked once
+  ("Local account", "Your devices set to local - and consoles ..."), kept, `local:` in the top bar,
+  `Ctrl-G` `p`.  A wrong one drops only it, also from a tmux pane (`Actions.local_hosts`).
+- *manual:* ssh `-l USER`, no password: ssh asks and you type it.  TRuffle asks and keeps nothing; a
+  manual login cannot fail as "wrong password" (nothing was sent).
+- *`user@`* (the user: "user@ gives the manual user"): `admin@10.1.2.3` is a manual login as admin, typed
+  or saved.  D55's per-user logins (`Credentials.others`, `account_credentials`, `ask_account`) are gone.
+- *tmux:* the ticket carries the device's login - yours, the local account in its place, or for manual
+  only the user (`Handover.issue(login=, user=)`); `--pane-login` / `--pane-user` for the fallback and
+  the pane's note.  The own login is asked only when a `radius` device or a console needs it.
+- *Terminal servers* (user: "when I enter a device that matches the terminal server pattern, I don't want
+  that window"): a name that matches `console_hosts` - checked while you type it - hides the Login line
+  and saves `radius`; the console window asks who logs in (D51, D54).
+- *Saved file:* `host TAB name TAB login [TAB user]`; 2.4.0's `host TAB name [TAB user]` still loads
+  (radius, or manual as that user).
+- *Tester:* the saved file (logins, rename, bad rows, 2.4.0 rows), the local account (dropped alone, pane
+  failure), the handover (local, manual, no local held = `ERR no login`, never yours), `manual_user`, the
+  list (typed `user@` = manual, a changed device keeps its mark), and three tmux UI runs: save -> restart
+  -> `Ctrl-D`; `local` alone then marked next to a normal switch (each pane its login); `labadmin@`
+  manual with ssh's own prompt -> saved -> changed to radius.
+- `VERSION` **2.5.0**.
+
+## D57: Review round 11 fixed, and how old the device list is (user, 2026-11-09 / 11-17)
+A full review of `src/truffle/`, `tests/`, `tools/make-bundle.py` and D1-D56 - not just the diff.  Every
+finding was checked against the decision log first; what turned out to be decided already is listed at the
+end of this entry, not fixed.  **Status: all of it fixed the same day** (user: "fix all the bugs"), and
+30 tests added - 15 for the fixes, 15 for the feature below.  Every new test was verified by re-breaking
+the code it covers and watching it fail, so none of them is a test of nothing: 237 tests -> 267, green on
+Python 3.14.7 / tmux 3.8 / macOS 27.  The three that failed before the round were finding 5 itself.
+
+### The nine bugs no decision covered
+1. **An unbound ticket could be answered with the login** (*Warden*; the hole inside D29's "refused at
+   once, never waited for", and it contradicted TMUX-SECURITY.md's "another program running as you:
+   practically no").  `pid != expected and parent_pid(pid) != expected` - with no pid reported yet
+   `expected` is `None`, and a parent lookup that fails returns `None` too, so `None != None` was false and
+   the check passed.  Reproduced on macOS with a real fork: `OK {"user": ...}`.  An unbound ticket is now
+   refused before the pid check, by its own name (`ERR unbound ticket`), and a caller with no pid at all
+   with it.  TMUX-SECURITY.md says so where it explains the process check.
+2. **`Ctrl-Q` while ssh was still connecting was recorded as a login that worked** (against D45's rule that
+   only a session that STARTED can be judged).  `console_closed` short-circuited `failed` without asking
+   `started`, so a terminal server that never answered got `ssh: ok` and a place in `is:recent`.  It is a
+   cancel now, like `Ctrl-C` while connecting (`cancelled` covers it, so no "press a key" either).
+3. **The CSV delimiter was guessed from a `#` comment line** above the header: one comma in it beat a `;`
+   header, and the list then had "no 'IP' column" although nothing was wrong with it.  The guess now skips
+   blank and `#` lines, exactly as the reader below it does.  A file of only comments says "no header line".
+4. **A switch name from the shared CSV was tmux-format-expanded in the pane title** - the same class as D44
+   finding 3, which was fixed for `pipe-pane` only.  `select-pane -T` expands formats too, so `sw
+   #{pane_id}` stood on the pane border as `sw %0`.  One `format_text()` doubles every `#` for both, and a
+   test asks the real tmux what `#{pane_title}` gives back.
+5. **The tests read the machine's own `truffle.conf`** (*Tester*).  They isolate `~/.config` but not the
+   INSTALL folder's config - the repository root while they run from it.  Ruffy's `ssh_command = "ct ssh"`
+   in it failed `test_ssh_argv` and both `--check` tests, and the site's settings would do the same on the
+   server.  The install folder is an empty directory for the whole run now, and the tmux UI tests - which
+   start the real launcher - set every option they depend on in their own config file.
+6. **`Ctrl-A` marked the typed-address row** (D55: `Tab` refuses it, and neither ssh nor ping can use it),
+   so the top bar and the ESC hint counted one mark more than there were: 4 counted, 3 usable.
+7. **9 panes at most, but all the marks were cleared** - including the ones the same message had just
+   reported as NOT opened, so the rest could not be opened with the next Enter.  `many()` / `with_consoles()`
+   return the device keys they opened; only those marks are spent, and the note says "still marked".
+8. **Inside tmux the hints were wrong and the way out was a trap.**  TRuffle in tmux switches the client
+   instead of attaching, so `Ctrl-b d` - what the status bar, the footer and the help page all said -
+   detaches the whole client, and with tmux's default `detach-on-destroy` logging out of the last pane did
+   the same.  `back_key()` says `Ctrl-b L` there, and the pane session gets `detach-on-destroy off`.
+9. **A rebuilt bundle reported "DIFFERENT contents"** for the same files: the checksum covers the gzip
+   stream, which carries the build time - and it has to stay the payload's checksum, because that is what
+   the extractor verifies.  So the timestamps go instead: `mtime = 0` in the tar members and in the gzip
+   header.  Two builds two seconds apart, with source mtimes touched in between, now say "already up to
+   date"; the bundle still verifies and lists its files.
+
+### The four smaller points
+- **The logs did not follow the state folder:** `log_dir` was hard-coded to `~/.local/state/truffle/logs`,
+  so `XDG_STATE_HOME` or a `state_dir` of your own moved the state and left the session logs behind.  Unset
+  it is `<state_dir>/logs` now - the same path as before by default.
+- **Only the last pane login failure was seen:** `authfail` held one line, so of two panes failing with two
+  different logins between two polls only one login was dropped.  It keeps the last 20 lines (under the
+  state lock), and TRuffle acts on every one since its last look.
+- **A pane's RADIUS failure dropped the local accounts too** (against D54's "only the login that failed").
+  `forget_if_older` drops ours alone now; `expire()` no longer takes the others with it either, where it
+  would have made its own "password forgotten" message a lie.
+- **`pipe-pane -o` does not mean "never twice"** - it TOGGLES, and closes an existing pipe.  It is safe
+  only because `#{pane_pipe}` is checked first; the docstring says so instead of the opposite.
+
+### How old the device list is (user's choice from the review's shortlist, 11-17)
+The list is a hand-run Infoblox export.  When nobody runs it any more, nothing in TRuffle looks wrong -
+every device is still there, the list is just older than the network.  The file's own date is the only
+sign, so TRuffle reads it on every load (`Ctrl-R` included) and shows it where it is noticed:
+- **`data_max_age_days = 30`** in `truffle.conf` (0 = never mention it): one number for the whole team,
+  like `password_lifetime`.  On by default - off by default would have left the silent failure silent,
+  which was the point.  The threshold is the last good day: 30 is still fine, 31 is old.
+- Past it the top bar carries **`list 43d old`** for as long as it is true, and TRuffle says it once at
+  startup with the date the file was written.  Re-exporting the list and `Ctrl-R` clears both.
+- **`truffle --check`** prints `list written` every time, and a stale list is a warning, so the exit code
+  is 1 and a cron check can gate on it (C3's exit codes finally have a use).
+- The **help** page's Setup block names the date whatever the setting is - the one place the fact is always
+  there, including with the check switched off.
+- *Tester:* the age off the file's mtime (0, 1, 2, 43, 400 days, no file), the words for it ("1 day", never
+  "today ago"), the option and its bounds, the three `--check` lines with their exit codes, the threshold
+  edge (30 vs. 31), a reload that picks up a new export, and a tmux UI run: a 43-day-old `data.csv` ->
+  the startup message and the top bar -> append a device -> `Ctrl-R` -> the note is gone.
+
+### Found, but decided - not fixed
+An unbound ticket refused at once without waiting (D29), `-` not escaped in the export, one mark alone
+ignored by ssh and ping (D35/D36), pane results before "press a key" and the second-prompt kill (D3, D45),
+and TMUX-SECURITY.md's `/run/user` wording (open in D40).
+
+### The rest of the feature shortlist
+- **The login matrix is frozen:** three held credentials, three logins for saved devices, two for terminal
+  servers, a ticket variant for each - D55 was half replaced by D56 within five days and neither is
+  field-tested (the boxes in PLAN.md are open).  Nothing is added there until they are ticked.
+- **Running inside tmux as a supported case** is half done with finding 8; what is left is `Ctrl-T` from
+  inside tmux and the top bar saying you are in it.
+- **Clipboard copy (M8) stays out:** since the mouse was removed, selecting text works natively, and
+  PuTTY's OSC 52 support is weak.  M7 ("down since") untouched.
+- `VERSION` **2.6.0**.
+
+## D58: `ok` for a connect that never happened, through `ct ssh` (user, 2026-11-17)
+User, from the field: "When I cancel an ssh connection while it's not loading with Ctrl-C, it gets checked
+as ssh ok. But it actually can't know."  Right on both counts, and it is D44 #1 again - this time not
+through a keystroke but through the **wrapper** (`ssh_command = ct ssh`, D52/D53).  Reproduced in the test
+harness against a relaying `ct`, two separate causes:
+- **Exit 0 from the wrapper.**  `ct` relays ssh on a terminal of its own; Ctrl-C kills the ssh *inside* it,
+  and the wrapper exits **0** (`pty.spawn` returns the signal in the wait status, `>> 8` makes that a 0).
+  TRuffle's own child is the wrapper, so `failed` saw exit 0, said "fine" before asking anything else, and
+  the SSH column got `ok` plus a place in `is:recent`.  `cancelled` missed it too: the signal never
+  reached us, so only the keystroke was left to go on.
+- **Raw mode with no password held.**  D53 reads an early raw mode as "the wrapper relays ssh, take the
+  session start from the output" - but only `if wrapper and armed`.  With a manual login (D56) nothing is
+  armed, so the wrapper's raw mode was taken as the session start itself, before the connect had even
+  happened.  Whether `ct` relays has nothing to do with whether WE hold a password; `armed` is gone from
+  that check.
+
+### The rule, stated once
+- **A session that never STARTED is never `ok`** - on no exit code at all.  Exit 0 is a logout only for a
+  session TRuffle saw start; before that it is a statement about the wrapper, not about the device.  The
+  cost is named and accepted: where TRuffle cannot see a session start it now says `failed` instead of
+  `ok` (`truffle --check` reports exactly that as `ssh results: NOT RELIABLE`).  Wrong-but-visible beats
+  the dangerous direction of D44 #1 - a dead switch sitting in the list as `ok`.
+- **Your own keystrokes are not the switch's output.**  They are echoed back, so after you type into a
+  connect that has asked you nothing, or press Ctrl-C / Ctrl-\ before a session exists, the output can no
+  longer show a session start (`output_can_start`).  A bare `hello` typed into a hanging connect was read
+  as "a line after the login that is not ssh's" (D53), and so was a `^C` with an Enter behind it.
+- **The keystroke counts, not only the signal** (`interrupt_typed`): a cancel the wrapper swallowed is
+  still a cancel, so the reason reads "cancelled while connecting" and there is no pointless "press any
+  key" afterwards.
+
+### Not changed
+The exit-255-is-a-logout rule (D9), Ctrl-Q as a console logout once a session started (D57 #2), and
+`started` from raw mode for plain ssh (D45) all stay exactly as they were.
+
+- *Tester:* `tests/fake_ssh.py` got **10.99.0.20** - takes the password, then nothing comes back (a switch
+  whose RADIUS server is away), so a cancel after the password can be tested at all.  Five new tests
+  through a relaying `ct`: Ctrl-C with a password held, Ctrl-C with a manual login, Ctrl-C after the
+  password went in, a typed line into a connect that asked nothing - and, as the guard on the `armed`
+  change, a manual login that WORKS through the wrapper, which must still come out `ok`.  The plain-ssh
+  Ctrl-C test of D44 is unchanged.  Each of the five pieces of the fix was re-broken on its own to confirm
+  its test fails without it.  272 tests, green.
+- `VERSION` stays **2.6.0**: no bundle of it has been built yet, so by the version rule (D22) this is the
+  same undelivered release.
+
+## D59: The rename finished, and the texts that did not fit (user, 2026-11-17)
+Three field reports in one go, and "check the whole repository for mistakes like that.  be brutally
+honest."  All three were real, and the sweep found more of the same kind.
+
+### The rename (finishes B3 of D50)
+User: "We renamed the tool Device Manager.  Some spots still say Switch.  There are other devices behind
+a terminal server than just switches, that's why we did a rename."
+- **25 user-visible texts** still said switch - the console window's **`Switch login`** row above all,
+  plus the console notes ("The switch refused the ... login"), the `Ctrl-K` warning, the pane notes, the
+  details page and the save window's `local` line.  What is in the list, or behind a terminal server, is a
+  **device**; a switch is only the most common kind.
+- Kept on purpose: the **verb** ("ssh switched the terminal to raw mode"), **V-Li: Switch Manager** (its
+  real name), `tests/fake_ssh.py` (it really does play a switch), and the examples that are about switches
+  - old switch firmware, the `w3` / `w4` naming scheme, `data.example.csv` and the sample rows built on it.
+- *Decided by the user in this round:* the pass covers **README and `truffle.conf.example`** (not
+  TMUX-SECURITY.md), and in the code **docstrings and comments only** - no identifier moves, so
+  `SwitchList`, `switchlist.py`, `switch_login()` and the handover's `switch_user` / `switch_password`
+  keys keep their names.  69 comments and docstrings were rewritten with `tokenize`, which only ever
+  touches comment and docstring tokens, so no identifier could be hit by accident.  `data.example.csv`
+  stays as it is.
+- Found while reading: the README's **`--check` sample output** still showed `switch name :` and
+  `first switch :`, labels the program stopped printing at the rename.
+
+### What did not fit (user: "the scalability fails")
+User: "when I add a host, the message from the local account doesn't fit on my macbook's screen".
+Reproduced at 80x24, and then every hint in every window was measured against the room it has:
+- **Three were cut on every screen, however wide** - the local-account line by 7 characters, the
+  terminal-server one by 6, the save window's `local` line by 3 - and two more sat within two columns of
+  the edge.  Cut with `[:n]`, so the text simply stopped mid-word with nothing to show it had.
+- **The window subtitle was never clamped at all.**  A saved name may be 64 characters (the save window's
+  own limit); the title line then ran over the window's top-right corner and on across the screen.
+- **The key row had no width budget either**: at 46 columns `Enter save  Tab next  ←→ login  ESC cancel`
+  ran straight through the right border.
+- Now: the login window **wraps** its hints and grows for them (and drops its last hint rather than its
+  key row on a short screen); every one-line hint that still has to be cut is marked with `…`; the
+  subtitle is cut inside the frame; and the key row drops the hints in the **middle**, because the first
+  (what the window does) and the last (`ESC`) are the two you cannot do without.
+- *Decided by the user:* fix the key row and **state the real minimum** rather than making every window
+  fit 40x10.  README: the list draws from 40x10, the windows show all their text from about 80x16.
+
+### The password line
+User: "somewhere, I read a message about where and how long the password is kept & it was formulated
+really weird.  sounded like the password does only get kept in the memory when truffle is closed."
+It was the login window: **"Kept in memory only · forgotten when TRuffle exits"** - which reads exactly
+as the user read it, and was also **wrong**: it ignored `password_lifetime` (600 by default), so the
+window promised something else than D28's rule.  The window is given the lifetime now and says it in two
+lines: "In memory only, never written to disk" / "Forgotten 10 h after you typed it, or when you quit".
+The help page and `truffle --check` say the same sentence.
+
+### More of the same class, from the sweep
+- **"Marked the 1 devices of this view"** - and the same missing plural in the list reload, the export and
+  the help page's device count; `log_keep_days = 1` gave "deleted after 1 days".  The project's own idiom
+  (`"" if n == 1 else "s"`) was simply missing in five places.
+- **`Ctrl-G`'s password row** said "Forget the stored password now" while the key drops *every* login
+  held, and printed `held  + local account` - a dangling `+` - when only the local account was there.  One
+  vocabulary now covers all of it: `Credentials.held_names()` plus `join_words()`, used by the row and by
+  the message afterwards ("Password and local account forgotten (you asked)").
+- The help page's **SSH column** line still said "Ctrl-C while connecting = failed"; after D58 the rule is
+  what TRuffle SAW, so it reads "ok = TRuffle saw you logged in; stopped while connecting = failed".
+
+- *Tester:* six new tests - the login window's hints as data (every one fits the widest window, every one
+  survives wrapping at 40 columns with no word lost, and the password line for 0 / 90 / 600 minutes),
+  `held_names` / `join_words`, and two tmux UI runs: a 64-character name that must stay inside the window
+  frame, and a 46-column screen where every window row must still have both of its borders.  Each one was
+  re-broken to confirm it fails without its fix.  278 tests, green.
+- `VERSION` stays **2.6.0**: still nothing built or delivered (D22's rule, as in D58).
+
+### Still cut: the save and console windows (second report, 2026-11-18)
+User, on a manually added host: "I still have this issue ... With the local account.  On my macbook 14"
+screen it says 'the devices' local account, asked once - kept'.  This looks cut off."
+The round above fixed the **login** window (wraps, grows, marks a cut) and the subtitle and key row of
+every window.  It did not fix the two windows that put a sentence in a second column:
+- **Save window** (`^N`, and every manually typed address): the line under `Login` starts at column 15 of
+  a window at most 66 wide, so it had 48 columns.  `local` needs 45 - it fit at 80 columns and was cut
+  from **68 columns down**, reproduced at 64: "the devices' local account - asked once…".  The sentence
+  also read as if it had been cut even when it was whole, so it is one now: **"the devices' local
+  account, asked once and kept"**.
+- **Console window**: both login lines start at column 21 of a window at most 74 wide, leaving 50
+  columns, and all four of their texts are 41-43 long - cut on **every terminal under 80 columns**, which
+  includes the 74-wide default of many terminals.  Same for its `Line = the port ...` line (67 long,
+  budget `bw - 6`): cut under 74.
+- Now both windows do what the login window does: `wrapped()` returns the lines a sentence needs, the
+  window **grows** by them (`bh` is computed from the wrapped blocks, and every row below shifts with
+  them), and only a screen too **short** to grow falls back to a cut marked with `…`.  Verified at 80,
+  74, 64 and 56 columns and on a 14-row screen.
+- `wrapped()` wraps with `break_on_hyphens=False`: a device or account name (`ber-core-ts1-a`) must not
+  be torn apart at its hyphens.  A name longer than the window is still broken rather than drawn over the
+  frame - that is the one case where a word is split.
+- *Why it was missed:* the earlier round measured the texts the **login** window draws (which is why
+  `login_hints()` exists as data) and then only the window frames of the others.  The save and console
+  sentences lived inline in the drawing code, where nothing could measure them.  They are data now too -
+  `SAVE_LOGIN_TEXT`, `SAVE_CONSOLE_TEXT`, `SAVE_NOTE`, `server_login_text()`, `device_login_text()` - and
+  a test walks all of them, including the ones built from a login name.
+- *Tester:* four new tests, each re-broken to confirm it fails without its fix: every save / console
+  sentence fits the widest window; every one survives wrapping at 40 columns with nothing lost and
+  nothing past the frame; and two tmux UI runs - the save window at 64 columns, where the whole
+  local-account sentence must be on screen with no `…`, and the console window at 56, where both login
+  sentences must be.
+
+### The settings window's log path (same round, found while reading)
+`Ctrl-G` showed the session log's directory as **`on  /var/folders/4n/7ktpb9t…`** at every width - its
+value column is `window width - 46`, about 28 columns at 80.  A path is the one value in that window you
+cannot guess from its first half, and it was cut from the **right**, which keeps the part that says
+nothing.  The same window was also **56 columns wide on a 46-column screen**: its right border was off
+the screen, which nobody had noticed because no test opened it on a narrow one.
+- `draw.short_path()`: `$HOME` as `~`, and when it still does not fit, the **end** kept, marked with a
+  leading `…` and started at a folder boundary where one is near - `…/by-user/timmy/logs`.  The usual
+  `~/.local/state/truffle/logs` (27) now fits whole.
+- The window is **as wide as its longest row needs**, between 56 and 96 columns and never wider than the
+  screen; a screen too narrow for that pays from the **label** column (down to 10, cuts marked), not
+  from the value.  Its "Not saved - ..." line wraps like the other windows' sentences.
+- `f`'s hint went from "f shows the full paths" to **`f: paths`** so the row fits the narrowest window;
+  the key is on the row anyway, and `f` itself prints every path in full.
+- *Tester:* three new tests, each re-broken to confirm it fails without its fix: `short_path` at every
+  width from 4 up (nothing longer than its room, always a tail of the real path, `…` whenever something
+  was dropped), a settings row shortening a path but not a hint, and a tmux run that reads the
+  `Session log` row - the end of a deep log path must be on it, and at 46 columns every row of the
+  window must still have both of its borders.
+
+## D60: Getting text out of a tmux pane (user, 2026-12-05)
+- User: "in tmux (with or without truffle) its hard to copy something because the cursor doesn't scroll
+  back in the terminal like it normally would." Asked for brutal honesty.
+- *The honest half first:* nothing can fix it the way it was asked. tmux is a full-screen program and
+  takes the terminal's **alternate screen** (`infocmp xterm`: `smcup=\E[?1049h`), so PuTTY, Tabby and
+  Ghostty only ever hold the one screenful tmux shows. TRuffle's own ncurses screen does the same. No
+  setting here or in tmux can hand a terminal's scrollbar tmux's buffer. What is left: keep more history,
+  reach it from inside tmux, and get a whole dump out as a **file**.
+- Measured, not assumed (tmux 3.8): `mouse` and `history-limit` are **session** options, `set-clipboard`
+  is a **server** option. `history-limit` set after `new-session` applies to the pane that already exists
+  on 3.x (4002 lines retained in the probe), an older tmux only to later panes - so it is set **before**
+  the splits, and panes 2-9 get it either way.
+- `Ctrl-G` `s` -> `PaneSessions.save_scrollback`: `capture-pane -p -J -S -` per pane of our sessions, one
+  file each, named and placed like a session log. `Ctrl-G` `f`, the list at exit and the log cleanup pick
+  them up without knowing about them. The user's answer to "what do you copy" was "a whole screenful or
+  a config dump", and for that a file beats any clipboard.
+- `tmux_history` (20000) and `tmux_mouse` on TRuffle's own sessions. **`tmux_mouse` has three values, not
+  yes/no:** the user's own `~/.tmux.conf` says `set -g mouse on`, which TRuffle's sessions inherit, so a
+  bare "not yes" could not express *off* and the option would have looked broken. `keep` / `yes` / `no`.
+- **TRuffle deliberately does not touch `set-clipboard`:** it is server-scoped, so setting it would change
+  every tmux session on the jump host. It belongs in the user's own config, and as `external` rather than
+  `on` - `on` lets a program *inside* a pane set the clipboard, so a logged-in device's output could
+  overwrite what you copied. `tmux.conf.example` ships it with that reasoning.
+- Read the user's real `~/.tmux.conf` instead of guessing, which changed the diagnosis: it has **no
+  `history-limit`** (every pane stuck on tmux's 2000-line default - the actual cause), two
+  `copy-pipe-and-cancel "pbcopy"` binds that **lose the selection silently on the RHEL jump host** (no
+  pbcopy there; `tmux.conf.example` uses `if-shell "command -v pbcopy"` with
+  `copy-selection-and-cancel` as the fallback), and `bind-key s setw synchronize-panes` - stock tmux's
+  "pick a session" key, one keystroke from typing into nine logged-in switches, which is why
+  `synchronize-panes off` is set on every session TRuffle opens.
+- *Tester:* a tmux run that marks two switches, scrolls 200 lines past the pane, then `Ctrl-G` `s`: the
+  line that has left the visible pane is in the written file, mode 0600, `_scrollback` in the name, the
+  header names the device, the password appears nowhere, and `Ctrl-G` `f` lists both files.
+
+## D61: `ssh_command` cannot be run -> the plain ssh instead (user, 2026-12-06)
+- User: "When a user enters an alternatative ssh command in his config (like I did for ct ssh) and
+  something doesn't work with the connection, fall back to normal ssh that truffle normally would use."
+- *Asked first, because "something doesn't work" is three different things.* The user chose the narrow
+  trigger and a question before it happens. Then they said what `ct` is: **chromaterm**, a colourizer -
+  which removed the one worry that had made the question worth asking (a wrapper that is a mandated jump
+  or audit path, where going direct would be a silent policy bypass and would send the password down a
+  route nobody configured). With chromaterm the fallback costs **the colours and nothing else**.
+- *The trigger is "the program never ran", not "the connection failed".* `wrapper_could_not_run`: exec
+  failed in the child - exit 127 with TRuffle's own `CANNOT_RUN` marker, no session, no password sent.
+  That is how chromaterm breaks in the field: pip-installed, so missing from another jump host's PATH or
+  left behind in a deleted venv. A bad shebang counts too (the venv's python is gone).
+- *What must never trigger it, and why:* a **refused password** - a second attempt is exactly what
+  `NumberOfPasswordPrompts=1` exists to prevent, and the wrapper plainly worked if it reached a prompt;
+  **Ctrl-C** - you said stop, and through a relaying wrapper that already looks like exit 0 (D53); a
+  **time-out** - that is the device or the route; a **session that started and then died** - the wrapper
+  did its job. Each is a case in the tester.
+- `CANNOT_RUN` is a constant shared by `_spawn` (which writes it) and the check (which reads it), so the
+  two cannot drift. `is_wrapper` (does it relay ssh? D53) and `not_plain_ssh` (is there anything to fall
+  back from?) are different questions and now different functions - `/opt/my tools/ssh` is a real ssh
+  that is not the one on the PATH.
+- `ssh_fallback = ask` (default) / `yes` / `no`. `yes` exists because one tmux pane per device would
+  otherwise ask the same question nine times for a cosmetic wrapper. Only `ssh_command` is dropped;
+  `ssh_options` are ssh's own and are kept.
+- A login that went this way **says so**: `Results` keeps the reason on a successful attempt too, the
+  details page labels the field `note` instead of `why it failed` when the state is not a failure, and the
+  CSV export carries it. A login that did not happen the way `truffle.conf` says must not look like any
+  other.
+- `truffle --check` now reports a missing wrapper as a **warning** (exit 1) rather than "cannot run"
+  (exit 2) while the fallback is on, and names the ssh it would use instead. Verified on the author's own
+  machine, where `ct` is configured and not installed.
+- *Tester:* the signature taken from an exec that really failed through a pty (not a hand-built result);
+  a broken shebang; a seven-case table of what is never the wrapper's fault; the fallback argv keeping
+  `ssh_options`; and `ssh_flow`'s own branching with `run_session` stubbed - ask/yes, ask/no, `yes`
+  without a question, `no` never, and a refused password never retried on any setting.
