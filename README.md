@@ -140,7 +140,7 @@ All keys: [Keys](#keys) or the **help** command inside TRuffle. If something loo
   + ber-core-02   192.0.2.7     ber       Core switch Berlin   VSP7400    ● up 5m     ● ok 3d
 
 ───────────────────────────────────────────────────────────────────────────────────────────────
-  ESC clear search  Enter run  ←→ command  Tab mark  ^A all  F1-F7 sort  ^E export  ^G settings
+  ESC clear search  Enter run  ←→ command  Tab mark  ^A all  ^E export  ^G settings
 ```
 
 From top to bottom:
@@ -157,7 +157,6 @@ From top to bottom:
     Marks are kept when you search for something else, so you can collect them from several searches.
   - `*` marks one of [your own saved devices](#devices-that-are-not-in-the-list); a row
     `not in the list · ^N saves it` is the address you typed in the search.
-  - `▲`/`▼` shows the sorted column.
   - **PING** shows the last ping result. A ping that could not run at all (not allowed, unknown host)
     changes nothing - TRuffle says so instead of calling the device `down`.
   - **SSH** shows how your last real ssh attempt went: `ok` only when TRuffle saw the session actually
@@ -171,7 +170,7 @@ From top to bottom:
     tells you *why* — `Connection timed out` is a different job from `Permission denied`.
   - Letters matching the [search](#search) are underlined.
 - **Footer:** key hints, or a message for a few seconds. When `ESC` has something to undo, the first
-  hint says what the next `ESC` does: `ESC clear search`, `ESC cancel ping`, `ESC clear 12 marks`, `ESC clear sort`.
+  hint says what the next `ESC` does: `ESC clear search`, `ESC cancel ping`, `ESC clear 12 marks`.
 
 ## Keys
 
@@ -183,11 +182,11 @@ From top to bottom:
 | just type | [search](#search) |
 | `Backspace` / `Ctrl-W` / `Ctrl-U` | delete a character / a word / the whole search |
 | paste | pasted text goes into the search as **text** — a newline in it no longer runs `ssh` |
-| `ESC` | step by step: 1. clears the search, 2. cancels a running ping, 3. clears the marks, 4. clears the sort. The footer says which step is next |
-| `F1` … `F12` | sort by that column: ▲ ascending → ▼ descending → original order |
+| `ESC` | step by step: 1. clears the search, 2. cancels a running ping, 3. clears the marks. The footer says which step is next |
 | `Tab` / `Shift-Tab` | mark / unmark a device for [several at once](#several-devices-at-once-tmux) (`+`). Marks survive a new search; `is:marked` lists them |
 | `Ctrl-A` | mark **every device the search shows** - press it again to unmark them. Marks from other searches stay. An address you typed is not marked (`Ctrl-N` saves it first), like with `Tab` |
 | `Ctrl-E` | [export](#export) what the search shows, with the PING / SSH results, to a CSV in your home folder |
+| `Ctrl-P` | save the marked devices as a [layout](#saved-layouts); on `@name` alone with nothing marked: delete that layout |
 | `Ctrl-N` | on an address you typed: [save it](#devices-that-are-not-in-the-list) to your own list, with its login (radius / local / manual). On one of yours (`*`): change its name and login, or `Ctrl-D` forgets it (asks first) |
 | `Ctrl-T` | back into the running [tmux session](#several-devices-at-once-tmux) |
 | `Ctrl-b [` | in a tmux pane: [scroll back / copy](#scrolling-back-and-copying-in-a-pane) — tmux keeps that history, your terminal's scrollbar cannot reach it |
@@ -208,7 +207,7 @@ normally — no Shift needed.
 | Command | What it does |
 |---|---|
 | **ssh** | Connects to the selected device. The first time, TRuffle asks for username and password (see [Security](#security)). Log out to come back; `~.` at the start of a line force-closes a hanging session. On a [terminal server](#terminal-servers-console) it asks for the line first. |
-| **ping** | Checks whether the devices you're working with still answer. **One device** (nothing marked): `ping -c 4` with live output. **Two or more marked**: all of them at once, no live output, straight into the PING column — you can keep working while it runs, and `ESC` (with an empty search) cancels it. A sweep: search, `Ctrl-A`, ping; more than 200 devices ask first. `ESC` during a live ping keeps the replies that already arrived; stopping before any reply leaves the old result alone. |
+| **ping** | Checks whether the devices you're working with still answer. **One device** (nothing marked): straight into its PING column, the footer says `up` or `down` - no window. **Two or more marked**: all of them at once, into the PING column — you can keep working while it runs, and `ESC` (with an empty search) cancels it. A sweep: search, `Ctrl-A`, ping; more than 200 devices ask first. A ping that could not run leaves the old result alone. |
 | **details** | All CSV fields of the device, plus ping/SSH result with time, and when you last connected. |
 | **help** | Keys, search syntax, and the file paths in use. |
 | **exit** | Quits and forgets the password. |
@@ -219,7 +218,7 @@ normally — no Shift needed.
 
 | You type | Finds |
 |---|---|
-| `bc01` | a **word**: `bc01` finds `ber-core-01` - letters may skip only at `-` `.` `_` |
+| `ab12s34` | a **word**: every piece starts a part of the name - `ab12s34` (or `ab 12 s34`) finds `ab-12-s34-w4` |
 | `*-w4` | a **pattern** over a whole name: every name ending in `-w4` |
 | `location:berlin` | **one column** - the start of its name is enough (`loc:berlin`) |
 | `ping:down` | **by result**: `ping:up`, `ping:down`, `ssh:failed`, ... |
@@ -231,16 +230,20 @@ Several words narrow the list: **every one must match** (`ab-12 *-w4 ping:down`)
 Case doesn't matter, and **every term separated by a space must match** — that's what narrows a long list
 down (`ab-* s34 -ping:down`). For "either/or", put the alternatives in **one** term with `|` (`w3|w4`).
 
-A plain word is found **anywhere in a column when you write it together**. It may be split **only at the
-separators** `-` `.` `_` (also `/` `:` `@`), so `bc01` still finds `ber-core-01` (**b**er-**c**ore-**01**) while `w4` finds
-`xx-xx-sxx-w4` and **not** `wx-x4-sxx-xx`, where the `4` is buried inside a segment. The best matches come
-first and the matched letters are underlined. To match a **whole** name instead — a role, a position in
+A plain word is cut into pieces, and **every piece must start a part of the name** — the parts are what
+the separators `-` `.` `_` (also `/` `:` `@`) divide. So `ab12s34` finds `ab-12-s34-w4` (**ab**-**12**-**s34**),
+`bc01` finds `ber-core-01`, `s34` and `w4` find their part — but `b12`, `34` or `4` find nothing, because
+they start **inside** a part. Names that follow a strict scheme (`xx-00-s00-??`) only match where you
+meant them. The old, looser match is one `~` away: `~34` finds `s34`. The best matches come first and
+the matched letters are underlined. To match a **whole** name instead — a role, a position in
 your naming scheme — use a **pattern** with `*` and `?`.
 
 | You type | Shows |
 |---|---|
-| `w4`, `ber core` | a word written together, anywhere in a column. `s34` finds `ab-12-s34-w4` |
-| `bc01` | split **only at `-` `.` `_` `/` `:` `@`**: `bc01` finds `ber-core-01`, `ab12` finds `ab-12-s34-w4`. A jump inside a segment never matches, so `w4` does not find `wx-x4-sxx-xx` and `a4` does not find `ab-12-s34-w4` |
+| `w4`, `ber core` | a word from the start of a part. `s34` finds `ab-12-s34-w4`, `34` does not |
+| `ab12s34`, `bc01` | each piece starts a later part: `ab12s34` finds `ab-12-s34-w4`, `bc01` finds `ber-core-01`. A piece inside a part never matches, so `w4` does not find `wx-x4-sxx-xx` and `a4` does not find `ab-12-s34-w4` |
+| `~34`, `~b12` | the **loose** match: the first piece may sit inside a part (`~34` finds `s34`) |
+| `@core-ber` | a saved [layout](#saved-layouts): its devices, in pane order |
 | `'10.1.2` | exactly this text (a leading `'` also switches the splitting off) |
 | `*-l1`, `??-??-s??-w3` | **pattern:** `*` = anything, `?` = one character, matched against a **whole** column. This is how you filter by role: `*-l1` finds `ab-12-s34-l1` and **not** `...-l11`, which a plain word can't tell apart. A name like `sw1.example.net` also matches on just `sw1`, so you don't have to write `*-l1.*` |
 | `w3\|w4` | **either one.** Space stays AND, so OR goes inside one term: `ab-* w3\|w4` = site `ab` **and** (`w3` **or** `w4`). Works with fields too: `ping:up\|wait` |
@@ -311,7 +314,7 @@ follow-up list (`Ctrl-A`, ping again to re-check just those), and `ssh:failed` i
 work" list — **details** shows the reason for each, and `Ctrl-E` [exports](#export) the list for whoever has to act on it.
 
 **`'` turns a word back into plain text** (`'10.1.2`), and **ESC steps back one layer at a time**: first the
-search, then a running ping, then the marks, then the sort.
+search, then a running ping, then the marks.
 
 ## Several devices at once (tmux)
 
@@ -338,7 +341,28 @@ ones it left out and **keeps those marked**, so the next `Enter` opens the rest.
 | **close them all**, from TRuffle | `Ctrl-K` (asks first) |
 | switch between panes | `Ctrl-b o`, or `Ctrl-b` and an arrow key |
 | make one pane full screen (and back) | `Ctrl-b z` |
+| type into **one** pane only / into all again | `Ctrl-b S` (sync off / on) |
 | log out of one device | `exit` in that pane; its pane closes |
+
+**Synchronized panes are on by themselves** - what you type goes to every pane - but only once **every
+pane is logged in** (or has given up). Before that, typing would go into another pane's password prompt,
+and nine refused logins on one RADIUS account is how it gets locked. The status bar shows `SYNC` while it
+is on; `Ctrl-b S` switches it (bound only if your tmux has nothing on `S` yet - otherwise the status bar
+names `Ctrl-b :setw synchronize-panes`). Sessions with a [console](#several-consoles-at-once) pane never
+go sync: a terminal-server line has a login of its own.
+
+### Saved layouts
+
+The same handful of devices every day? **Mark them** (in the order you want the panes), press **`Ctrl-P`**
+and give the set a name. From then on, typing **`@name`** in the search shows exactly those devices in
+that order, and **`Enter`** (ssh) opens them all in one tmux session - no marking. A device that is no
+longer in the list is named and left out; the others still open.
+
+- `@name` also works as a filter like any other term: `@core-ber ping:down`, `-@core-ber`.
+- `@` alone with a name that does not exist lists yours.
+- `Ctrl-P` on `@name` with nothing marked deletes that layout (asks first); saving under an existing name
+  asks before it replaces it.
+- Layouts are yours alone (`layouts` in the state directory), up to 9 devices - one pane each.
 
 **TRuffle started inside tmux** uses your own tmux: it switches your client to the pane session instead of
 attaching a new one, so the way back is `Ctrl-b L` (the session you came from), not `Ctrl-b d` - that would
@@ -397,18 +421,12 @@ What works instead:
 | one page up, in one keystroke | `Ctrl-b PgUp` |
 | copy a few lines | `Ctrl-b [` , `Space` at the start, move to the end, `Enter` |
 | search the history instead of scrolling it | `Ctrl-b [` , then `Ctrl-s` (or `/` with `mode-keys vi`) |
-| **a whole config dump out of every pane** | `Ctrl-G` `s` in TRuffle: one **file** per pane with its complete scrollback. `Ctrl-G` `f` shows the paths |
+| **a whole config dump** | the [session log](#session-logging) has it: switch it on (`Ctrl-G` `l`) before you run the command |
 | paste tmux's buffer into a pane | `Ctrl-b ]` |
-| scroll with the **wheel** | `tmux_mouse = yes` in `truffle.conf` — then selecting text with the mouse needs `Shift` held |
+| scroll with the **wheel** | `set -g mouse on` in your `~/.tmux.conf` — then selecting text with the mouse needs `Shift` held |
 
-Two settings decide how much there is to scroll back to, both only on TRuffle's own sessions:
-
-- **`tmux_history`** (default `20000`) — lines kept per pane. tmux's own default is 2000, which is the
-  usual reason something "isn't there any more": a full config is longer than that on its own. Costs
-  roughly half a kilobyte per line per pane, so lower it on a busy shared jump host. `0` leaves tmux's
-  setting alone.
-- **`tmux_mouse`** (default `keep`) — `keep` leaves your own tmux's setting alone, `yes` turns the mouse
-  on, `no` turns it **off** even if your `~/.tmux.conf` says `set -g mouse on`.
+TRuffle's own sessions keep **20000 lines** per pane (tmux's own default is 2000, which is the usual reason
+something "isn't there any more"). The mouse is whatever your own tmux says.
 
 Getting the copy into your **local** clipboard is your tmux's job, not TRuffle's: `set-clipboard` is a
 tmux **server** option, so setting it would change every tmux session on the machine and not just
@@ -445,7 +463,7 @@ Press **Enter** (ssh) on a terminal server and TRuffle asks:
   ╰──────────────────────────────────────────────────────────────╯
 ```
 
-- **Lines:** type the number, `12` becomes `7012` (`console_port_base = 7000`). **Several lines**
+- **Lines:** type the number, `12` becomes `7012` (7000 + line). **Several lines**
   (`3 7 12`, or `3-5 12`) open [one tmux pane per line](#several-consoles-at-once). The lines you
   used last on that terminal server are filled in — only as a suggestion, lines get re-cabled.
 - **Terminal server** (`↓` to it, then `←` `→`), the login at the terminal server itself:
@@ -480,7 +498,7 @@ What TRuffle then does, in one ssh session:
 2. presses **Enter** to wake the serial line,
 3. at the device's `Login:` prompt types the username, at `Password:` the password,
 4. waits — a device whose RADIUS server is out of reach can take **minutes**. After a few seconds
-   without an answer it says so; any key takes over. (`console_login_wait = 240` seconds.)
+   without an answer it says so; any key takes over. (It waits up to 240 seconds.)
 
 **TRuffle types only at a prompt it recognises.** A console can still be logged in from the last
 person. Enter then shows a CLI prompt, and typing your username and password there would put
@@ -499,8 +517,8 @@ while you're still logged in leaves the console logged in for the next person.
 - The **SSH** column of a terminal server says whether the terminal server let you in.
 - If the login on your terminal server misbehaves, `truffle --debug` records both logins'
   prompts (never a password) — see [Debug log](#debug-log).
-- Another login scheme (another prefix than `70`, a word before the port): `console_login` and
-  `console_port_base` in [`truffle.conf.example`](truffle.conf.example).
+- The login scheme is fixed: `<user>:<7000 + line>`. (It was configurable until the config review of
+  2026-12-06; an old `console_login` / `console_port_base` line is ignored and `--check` names it.)
 
 ### Several consoles at once
 
@@ -555,8 +573,7 @@ that won't log in. **`Ctrl-G`** opens them without restarting TRuffle:
 | `l` | Session log | start/stop recording ssh sessions to files ([details](#session-logging)), **including tmux panes that are already running**. Shows the folder while on - `~` for your home directory, and a path too long for the window keeps its end (`…/by-user/logs`) |
 | `d` | Debug log | start/stop recording what happens around each login ([details](#debug-log)). Shows the file while on |
 | `p` | Forget the stored password | drops it now, e.g. before you leave your desk — the [local accounts](#terminal-servers-console) too. Running sessions and tmux panes are untouched |
-| `s` | The tmux panes' scrollback | writes **one file per pane** with its complete history — for a config dump that is the way out of a pane ([why](#scrolling-back-and-copying-in-a-pane)). Named and cleaned up like session logs, and `f` lists them |
-| `f` | Log files of this session | lists every log file written since TRuffle started (the scrollback files too), with its [full path](#where-the-log-files-are) |
+| `f` | Log files of this session | lists every log file written since TRuffle started, with its [full path](#where-the-log-files-are) |
 | `ESC` | | close |
 
 Changes apply to **this TRuffle only** and take effect on the next connection (the session log also on running tmux panes) — put them in
@@ -608,7 +625,7 @@ address in the search** and press **Enter**:
   | `local` | the devices' **local account** - the same one a [console](#terminal-servers-console) uses for the device behind a terminal server | once, then kept like yours (`local: <user>` in the top bar, `Ctrl-G` `p` forgets it); a wrong one drops only it |
   | `manual` | ssh as the **User** line, you type the password at the device | never - nothing is kept |
 
-  The User line is pre-filled with `manual_user` from [`truffle.conf`](#configuration) (else your user
+  The User line is pre-filled with `user` from [`truffle.conf`](#configuration) (else your user
   name). Devices in the list always use your RADIUS login; your normal login gets no extra step. In
   [tmux](#several-devices-at-once-tmux) each pane gets its device's login: yours, the local account, or
   none (you type it in that pane).
@@ -672,7 +689,7 @@ An unknown or retired option in `truffle.conf` stops TRuffle at startup and name
 | Code | Meaning |
 |---|---|
 | `0` | everything fine |
-| `1` | warnings: the device list (duplicates, bad addresses, shifted columns), a list older than `data_max_age_days`, or `ssh results` not reliable |
+| `1` | warnings: the device list (duplicates, bad addresses, shifted columns), a missing `ssh_command` wrapper, or `ssh results` not reliable. An option `truffle.conf` sets that no longer exists is named, but is no warning |
 | `2` | cannot run: device list missing or unreadable, or `ssh` / `ping` not installed |
 
 ```bash
@@ -695,17 +712,9 @@ ber-core-01;192.0.2.1;ber;Core switch Berlin;5520;core;101;Ruffy;-
 
 ### How old the list is
 
-The list is an export somebody runs by hand. When that stops happening, nothing in TRuffle looks
-wrong - every device is still there, the list is just older than the network. So TRuffle keeps an eye
-on the file's own date:
-
-- past **`data_max_age_days`** (30 by default, `0` switches it off) the top bar shows `list 43d old`,
-  and TRuffle says it once at startup with the date the file was written
-- `truffle --check` prints `list written` every time and **exits 1** when it is past that many days,
-  so a cron check can gate on it
-- the **help** page's Setup block always names the date, whatever the setting
-- the age is the file's modification time, read again on every `Ctrl-R` - re-exporting the list clears
-  the note without a restart
+The **help** page's Setup block and `truffle --check` (`list written`) name the date the file was last
+written and how long ago that was. TRuffle does not warn about an old list any more (the top-bar
+`list 43d old` and `data_max_age_days` were cut in the review of 2026-12-06).
 
 ### A list whose columns are named differently
 
@@ -768,10 +777,9 @@ TRuffle reads these files in order, and later ones win:
 | `--log` | turn on [session logging](#session-logging) |
 | `--ascii` | plain ASCII instead of lines and symbols ([why](#colours-and-symbols)) |
 | `--check` | check config, device list ([data check](#data-check)) and required tools, then exit |
-| `--logs` | show where the log files are, how long they are kept, and the newest ones, then exit ([details](#where-the-log-files-are)) |
 | `--version` | show the version |
 
-`--debug` writes to `debug.log` in the state directory; `truffle --check` and `truffle --logs` print that path.
+`--debug` writes to `debug.log` in the state directory; `truffle --check` prints that path.
 
 ### A wrapper in front of ssh (`ct`, chromaterm)
 
@@ -788,17 +796,15 @@ is recognised, so the password is still typed once and the SSH column still know
 
 **If the wrapper is not there, TRuffle connects without it.** chromaterm is installed with `pip`, so the
 way it breaks in practice is being absent from *this* host's PATH, or sitting in a venv that is gone. When
-the program cannot be run at all, TRuffle asks and then connects with the plain `ssh` it uses by default —
+the program cannot be run at all, TRuffle says so and connects with the plain `ssh` it uses by default —
 with `ct` that costs the colours and nothing else, and your `ssh_options` are kept either way:
 
 ```
-ct could not be run: TRuffle: cannot run ct: [Errno 2] No such file or directory
-It is not on this host's PATH, or not executable.
-Connect to ab-12-s34-w4 (10.1.2.3) with plain ssh instead? [y/N]
+ct could not be run - connecting with plain ssh instead
 ```
 
-`ssh_fallback = yes` skips the question (worth it when nine tmux panes would each ask it), `no` switches
-the fallback off. A login that went this way is recorded as such, so `details` and the
+It does not ask (the `ssh_fallback` option went in the review of 2026-12-06: nine tmux panes meant
+answering it nine times). A login that went this way is recorded as such, so `details` and the
 [export](#export) show *"connected with plain ssh"* rather than looking like any other login, and
 `truffle --check` reports the missing wrapper as a warning instead of an error.
 
@@ -865,9 +871,11 @@ back to TRuffle, `Ctrl-G` → `l`, `Ctrl-T` back in. From then on every pane thi
 its own log file, until you switch it off the same way or the pane closes (quitting TRuffle does not
 stop it; sessions from before a restart are named, not recorded). tmux records only what a pane shows.
 
-**Old logs are deleted after half a year.** When TRuffle starts, it deletes the session logs nobody has
-written to for **180 days** (`log_keep_days` in [`truffle.conf`](#configuration); `0` keeps them forever)
-and says how many. It only ever touches its own files - named like a session log, directly in the log
+**Old logs are cleaned up so they cannot flood the disk.** When TRuffle starts, it deletes the session
+logs nobody has written to for **180 days** (`log_keep_days`; `0` = no age limit), and then, while all
+of them together are over **500 MB** (`log_max_mb`; `0` = no size limit), the oldest ones - never one
+written to in the last hour, a running tmux pane may still be writing it. It says how many it deleted.
+Both are in [`truffle.conf`](#configuration). It only ever touches its own files - named like a session log, directly in the log
 folder. **A log you want to keep** (the state before a migration, say) you move out of that folder.
 `debug.log` is support data, not a record: over 1 MB it moves to `debug.log.1`.
 
@@ -903,7 +911,7 @@ Files written while TRuffle was open (logs, exports):
   /home/timmy/truffle-export-20261020-143005.csv
 ```
 
-- **`truffle --logs`** from any shell: the log folder, the debug log, how long logs are kept and the newest log files.
+- **`truffle --check`** from any shell names the log folder, the debug log and how long logs are kept.
 
 A second TRuffle window of yours that logs at the same time shows up in the list too — they share the folder.
 
@@ -954,22 +962,20 @@ A second TRuffle window of yours that logs at the same time shows up in the list
 | Old switch: `no matching key exchange method` / `host key type` | e.g. `ssh_options = -o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa`. On RHEL 9 the system crypto policy may also need to allow SHA-1 |
 | Lines or symbols look like `â”€` or `?` | `--ascii` / `charset = ascii`, or PuTTY *Window → Translation* → UTF-8 |
 | Only a few colours in PuTTY | PuTTY *Connection → Data → Terminal-type string* → `xterm-256color` |
-| F-keys don't sort | PuTTY *Terminal → Keyboard → Function keys* → `ESC[n~` (default) or `Xterm R6`. `ESC` with an empty search clears a sort |
 | TRuffle says *"no password prompt recognised"* | The device words its prompt differently, so you have to type the password yourself. Run `truffle --debug`, connect again, and send the "before login" part of the [debug log](#debug-log) — the prompt pattern can then be adjusted |
 | Terminal server: *"No login prompt on the line"* | The console is still logged in (you see a CLI prompt) or busy. TRuffle typed nothing — log out of what's there or log in by hand. `truffle --debug` shows what the line sent |
 | `no 'IP' column` although the header has one | A `#` comment line above the header with a `,` in it - the delimiter was guessed from it. Fixed in 2.6; before that, move the comment below the header line |
-| The top bar says `list 43d old` | Nobody has re-exported the device list for that long - see [how old the list is](#how-old-the-list-is). `data_max_age_days = 0` in `truffle.conf` switches the note off |
 | Terminal server: a row is not recognised | Its name doesn't match `console_hosts` (default `*-*-ts?-*`). `truffle --check` counts the terminal servers it found |
 | `ssh : NOT FOUND` in `truffle --check` with a wrapper like `ssh_command = ct ssh` | The wrapper is not on the `PATH` of the server - give its full path (`ssh_command = /usr/local/bin/ct ssh`). With or without quotes around the value works the same since 2.2.1. TRuffle now [connects without it](#a-wrapper-in-front-of-ssh-ct-chromaterm) rather than failing, so `--check` calls this a warning |
-| `ct could not be run` before every login | chromaterm is missing from this host (another jump host, a deleted venv). Answering `y` connects without the colours; `ssh_fallback = yes` stops it asking, and fixing the `PATH` or giving `ssh_command` the full path stops the message |
+| `ct could not be run` before every login | chromaterm is missing from this host (another jump host, a deleted venv). TRuffle connects without the colours; fixing the `PATH` or giving `ssh_command` the full path stops the message |
 | With a wrapper (`ssh_command = ct ssh`): `Ctrl-C` on a connect that hangs showed `ok` in the SSH column | Fixed in 2.6. The wrapper exits `0` when the ssh inside it is interrupted, and that `0` was read as a clean session. It is recorded as `failed` / *cancelled while connecting* now |
 | With a wrapper (`ssh_command = ct ssh`) the password is not typed in, Enter gives `Permission denied` | Fixed in 2.2.1: the wrapper runs ssh on a terminal of its own, which before looked like a finished login. If it still happens, connect once with `truffle --debug` and look at the [debug log](#debug-log) |
 | Login works with plain ssh but not in TRuffle | Start with `truffle --debug`, try again, and look at the [debug log](#debug-log) |
 | `Ctrl-G` shows the log directory as `…/truffle/logs` | The window is only so wide: a path that does not fit keeps its **end**, with `…` for what was dropped (`~` stands for your home directory). `f` in that window, `truffle --logs` and `truffle --check` print every path in full |
 | A sentence in a window stops mid-word, with or without a `…` | Fixed in 2.6: the windows wrap their text and grow for it. A `…` is now left only when the screen is too **short** for the window to grow - make the terminal a few rows taller. See [terminal size](#1-check-the-requirements) |
-| In a tmux pane I can't scroll back with the scrollbar or the wheel to copy something | tmux owns that history and your terminal cannot reach it — `Ctrl-b [` scrolls it, `Ctrl-G` `s` writes every pane's whole scrollback to a file. [The whole story](#scrolling-back-and-copying-in-a-pane) |
-| It scrolls back, but only a screenful or two | tmux keeps 2000 lines per pane by default. TRuffle sets `tmux_history` (20000) on its own sessions; for the panes you open yourself put `set -g history-limit 50000` in `~/.tmux.conf` ([example](tmux.conf.example)) |
-| The mouse is tmux's in TRuffle's panes although I never asked for it | your own `~/.tmux.conf` has `set -g mouse on` and TRuffle's sessions inherit it. `tmux_mouse = no` turns it off for them; the default `keep` deliberately leaves your setting alone |
+| In a tmux pane I can't scroll back with the scrollbar or the wheel to copy something | tmux owns that history and your terminal cannot reach it — `Ctrl-b [` scrolls it; for a whole config dump switch the [session log](#session-logging) on first. [The whole story](#scrolling-back-and-copying-in-a-pane) |
+| It scrolls back, but only a screenful or two | tmux keeps 2000 lines per pane by default. TRuffle keeps 20000 on its own sessions; for the panes you open yourself put `set -g history-limit 50000` in `~/.tmux.conf` ([example](tmux.conf.example)) |
+| The mouse is tmux's in TRuffle's panes although I never asked for it | your own `~/.tmux.conf` has `set -g mouse on` and TRuffle's sessions inherit it - TRuffle leaves your tmux's mouse setting alone |
 | Screen garbled, or still the old size after resizing the window | `Ctrl-L`. TRuffle follows a resize within a fraction of a second, also after an ssh session; if not, `Ctrl-L` redraws |
 | Every ssh shows `failed`, even good logins | Run `truffle --check`: if `ssh results` says `NOT RELIABLE`, TRuffle cannot see sessions start on this system - send the output. Also check `ssh_options` has no `-T` / `RequestTTY=no` |
 | Not sure what's wrong | `truffle --check` |

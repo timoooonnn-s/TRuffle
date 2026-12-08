@@ -151,11 +151,12 @@ if __name__ == "__main__":
 
 
 class TestLogCleanup(TempDir):
-    """D50: session logs are deleted after log_keep_days, debug.log rotates at 1 MB."""
+    """D50: session logs are deleted after log_keep_days, and (review 2026-12-06) the
+    oldest once they pass log_max_mb; debug.log rotates at 1 MB."""
 
-    def cfg(self, days=180):
+    def cfg(self, days=180, mb=0):
         cfg = log_cfg(self.tmp)
-        cfg.log_keep_days = days
+        cfg.log_keep_days, cfg.log_max_mb = days, mb
         os.makedirs(cfg.log_dir, exist_ok=True)
         return cfg
 
@@ -187,7 +188,33 @@ class TestLogCleanup(TempDir):
         cfg.log_dir = os.path.join(self.tmp, "missing")
         self.assertEqual(logs.prune_logs(cfg), (0, None))
 
-    def test_the_default_is_half_a_year(self):
+    def test_past_the_size_limit_the_oldest_go_but_never_a_live_one(self):
+        cfg = self.cfg(days=0, mb=1)
+        now = 1_000_000_000
+        half = "x" * (600 * 1024)                                         # 0.6 MB each
+        oldest = self.old(self.write("logs/20260101-090000_a.log", half), 30)
+        older = self.old(self.write("logs/20260102-090000_b.log", half), 20)
+        newer = self.old(self.write("logs/20260103-090000_c.log", half), 10)
+        live = self.write("logs/20260104-090000_d.log", half)
+        os.utime(live, (now - 60, now - 60))                              # a pane writes it right now
+        cfg.log_max_mb = 2
+        self.assertEqual(logs.prune_logs(cfg, now=now), (1, None))        # 2.4 MB -> 1.8 MB, then stop
+        self.assertFalse(os.path.exists(oldest))
+        self.assertTrue(os.path.exists(older))
+        cfg.log_max_mb = 1
+        self.assertEqual(logs.prune_logs(cfg, now=now), (2, None))        # down to the live one
+        self.assertFalse(os.path.exists(newer))
+        self.assertTrue(os.path.exists(live))                             # over the limit, still kept
+        cfg.log_max_mb = 0                                                # no limit: nothing more goes
+        self.assertEqual(logs.prune_logs(cfg, now=now), (0, None))
+
+    def test_the_cleanup_says_both_limits(self):
+        self.assertIn("180 days", logs.keep_text(self.cfg(days=180, mb=500)))
+        self.assertIn("500 MB", logs.keep_text(self.cfg(days=180, mb=500)))
+        self.assertIn("kept forever", logs.keep_text(self.cfg(days=0, mb=0)))
+
+    def test_the_default_is_half_a_year_and_500_mb(self):
+        self.assertEqual(config.load_config(args()).log_max_mb, 500)
         self.assertEqual(config.load_config(args()).log_keep_days, 180)
         for bad in ("lots", "-1", "4000"):
             with self.assertRaises(config.ConfigError):

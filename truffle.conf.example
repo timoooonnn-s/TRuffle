@@ -14,13 +14,6 @@
 # Can also be set with --data.
 #data = data.csv
 
-# How old the device list may get before TRuffle says so, in days since the file was last
-# written. The list is a hand-run export, so one that nobody exports any more looks exactly
-# like a list that is simply correct - every device still there, just older than the network.
-# Past this many days TRuffle notes "list 43d old" in the top bar, says it once at startup,
-# and "truffle --check" exits 1, so a cron check can gate on it. 0 = never mention it.
-#data_max_age_days = 30
-
 # Columns shown in the table, in this order. "csvheader:Label" renames a column.
 # Header names are matched case-insensitively. Search looks at these columns.
 # Columns not listed here are still shown by "details".
@@ -36,37 +29,17 @@
 # Pre-filled ssh username (default: your Linux user name; can be changed at login).
 #user =
 
-# Pre-filled user of a device you saved yourself with the login "manual" (Ctrl-N, you
-# type the password at the device). Default: the user above. Changeable per device.
-#manual_user =
-
 # ssh program and extra options. Your options take precedence over TRuffle's.
 # Both are split into words like in a shell; quotes around the whole value are fine too.
 # A wrapper in front of ssh, with or without quotes:
 #   ssh_command = ct ssh          (same as: ssh_command = "ct ssh")
 # Example for very old switch firmware:
 #   ssh_options = -o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa
+# When `ssh_command` cannot be RUN at all (not on PATH, a dead venv), TRuffle says so and
+# connects with plain `ssh` instead - for chromaterm's `ct` that only costs the colours.
+# Never a retry for a connection that failed: a refused password is never tried twice.
 #ssh_command = ssh
 #ssh_options =
-
-# What to do when `ssh_command` cannot be RUN at all - not on this host's PATH, not
-# executable, or a shebang whose interpreter is gone (a wrapper like chromaterm's `ct` is
-# pip-installed, so that is how it goes missing: another jump host, a deleted venv).
-# TRuffle then connects with the plain `ssh` it uses by default; with `ct` that costs you
-# the colours and nothing else, and your ssh_options are kept either way.
-#   ask   say which program failed and ask before going without it (the default)
-#   yes   go ahead and say so - one tmux pane per device means not answering it 9 times
-#   no    never; the attempt just fails
-# It is NOT a retry for a connection that failed: a refused password is never tried a
-# second time (that is what account lockouts are made of), nor is a time-out, a changed
-# host key, a dropped session, or a connect you stopped with Ctrl-C. Only a program that
-# never ran. A login that went this way is recorded, so `details` and the CSV export say
-# "connected with plain ssh" instead of quietly looking like any other login.
-# `truffle --check` reports a missing wrapper as a warning while this is on, not an error.
-#ssh_fallback = ask
-
-# Seconds to wait for a device to answer the ssh connection.
-#connect_timeout = 10
 
 # Record ssh sessions (what you see on screen, never the password).
 # Logs are per user and only readable by you. Also: truffle --log, or Ctrl-G in TRuffle
@@ -79,13 +52,13 @@
 # Only TRuffle's own log files in log_dir; move a log elsewhere to keep it. 0 = keep forever.
 # (debug.log is not counted: over 1 MB it moves to debug.log.1.)
 #log_keep_days = 180
+# And so the folder cannot flood the disk: once all session logs together pass this many MB,
+# the oldest go at start (never one written to in the last hour). 0 = no size limit.
+#log_max_mb = 500
 
 # Where your connection history and saved results are kept (per user).
 # Default: $XDG_STATE_HOME/truffle or ~/.local/state/truffle.  Relative = to this file.
 #state_dir =
-
-# Seconds to wait for a ping reply.
-#ping_timeout = 1
 
 # Forget the stored password this many minutes after you TYPED it (not after your last
 # keypress, so an open window cannot keep it alive for days).
@@ -99,36 +72,11 @@
 # one tmux pane per device and logs them all in with one password.  Needs tmux.  "no" = always one at a time.
 #tmux = yes
 
-# How many lines of scrollback each tmux pane keeps (tmux's own default is 2000).
-# This is what decides whether a config dump that scrolled past is still there: tmux
-# owns that history, so PuTTY's and Tabby's own scrollbars cannot reach any of it.
-# Ctrl-b [ scrolls it, Ctrl-G s writes every pane's whole scrollback to a file.
-# Memory: roughly half a kilobyte per line per pane, so 20000 x 9 panes is tens of MB
-# on the jump host.  0 = leave tmux's own setting alone.  Only TRuffle's own sessions.
-#tmux_history = 20000
-
-# The mouse in TRuffle's own tmux panes.  THREE values, because your own ~/.tmux.conf
-# may already say `set -g mouse on` and TRuffle's sessions inherit that:
-#   keep  leave your tmux's own setting alone (the default)
-#   yes   mouse on: the WHEEL scrolls a pane's history
-#   no    mouse off, even if your ~/.tmux.conf turns it on
-# What "yes" costs: tmux then owns the mouse, so selecting text to copy needs SHIFT held
-# down (in PuTTY and Tabby both) - TRuffle dropped its own mouse support for that reason.
-# Scrolling without the mouse: Ctrl-b [ , then PgUp / arrows.  See tmux.conf.example.
-#tmux_mouse = keep
-
 # Terminal servers: recognised by NAME, with the same * / ? patterns as the search
 # (several separated by spaces or commas; empty = no terminal servers).  ssh on one asks
-# for the line and logs in as console_login, with {port} = console_port_base + line:
+# for the line and logs in as <user>:<7000 + line>:
 #   line 12  ->  timmy:7012@ab-12-ts1-01
-# Another login scheme only needs another template, e.g. "{user}:port{port}" with
-# console_port_base = 0.  The template lives here, never in the device list.
 #console_hosts = *-*-ts?-*
-#console_login = {user}:{port}
-#console_port_base = 7000
-# Seconds to wait for the device behind the terminal server after TRuffle typed its
-# password: a device that cannot reach its RADIUS server takes minutes.
-#console_login_wait = 240
 
 
 # Screen symbols: auto (Unicode on UTF-8 terminals), unicode, or ascii

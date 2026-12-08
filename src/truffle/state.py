@@ -6,6 +6,7 @@
     authfail    time TAB host (from a tmux pane)
     saved       host TAB name TAB login [TAB user]   (your own devices: D55, D56;
                 host TAB name [TAB user] from 2.4.0 = radius, or manual as that user)
+    layouts     name TAB device key TAB device key ...   (saved pane layouts, ^P)
 
 All TRuffle windows and tmux panes write here, so each read-change-write holds a lock (D45).
 """
@@ -13,13 +14,21 @@ All TRuffle windows and tmux panes write here, so each read-change-write holds a
 import contextlib
 import fcntl
 import os
+import re
 import time
 
 from .results import CHECKED_STATES, KINDS, Results
 from .inventory import DEVICE_LOGINS, clean, typed_target
 
+LAYOUT_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 CONSOLE_MODES = ("radius", "local", "manual")      # the device behind a terminal server
 SERVER_MODES = ("radius", "local")                 # the terminal server itself (D54)
+
+
+def valid_layout_name(name):
+    """What follows the @ in the search: letters, digits, - _ . - no spaces (a space
+    would start the next search term)."""
+    return LAYOUT_NAME.match(name or "") is not None
 
 
 class UserState(object):
@@ -30,6 +39,7 @@ class UserState(object):
     MAX_RECENT = 200
     MAX_CONSOLE = 500
     MAX_SAVED = 1000
+    MAX_LAYOUTS = 100
 
     def __init__(self, directory):
         self.dir = directory
@@ -195,6 +205,31 @@ class UserState(object):
         with self._locked():
             self._write("saved", [r.rstrip("\n") for r in self._read("saved")
                                   if r.rstrip("\n").split("\t")[1:2] != [name]])
+
+    # -- saved pane layouts (review 2026-12-06): a name for a set of devices, in pane order --
+
+    def load_layouts(self):
+        """{name: [device key, ...]} in the order they were saved; a row that names no
+        device is skipped."""
+        layouts = {}
+        for row in self._read("layouts"):
+            parts = [clean(p) for p in row.rstrip("\n").split("\t")]
+            keys = [k for k in parts[1:] if k]
+            if valid_layout_name(parts[0]) and keys:
+                layouts[parts[0]] = keys
+        return layouts
+
+    def save_layout(self, name, keys):
+        """Add one, or replace the layout of that name."""
+        with self._locked():
+            rows = [r.rstrip("\n") for r in self._read("layouts") if r.split("\t", 1)[0] != name]
+            entry = "\t".join([name] + [clean(k) for k in keys])
+            self._write("layouts", (rows + [entry])[-self.MAX_LAYOUTS:])
+
+    def forget_layout(self, name):
+        with self._locked():
+            self._write("layouts", [r.rstrip("\n") for r in self._read("layouts")
+                                    if r.split("\t", 1)[0] != name])
 
     # -- a wrong password seen by a tmux pane: TRuffle then wipes its copy (D26) --------
 

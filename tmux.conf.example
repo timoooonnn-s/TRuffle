@@ -89,7 +89,8 @@ if-shell "command -v pbcopy" {
 #
 # TRUFFLE'S OWN PANES
 #
-# TRuffle sets history-limit on the sessions it opens (truffle.conf: tmux_history, 20000
-# by default) and can switch the mouse on there (tmux_mouse = yes).  It deliberately does
+# TRuffle sets history-limit 20000 on the sessions it opens, turns synchronize-panes on
+# once all panes of a session are logged in, and binds Ctrl-b S to toggle it - only if
+# your tmux has nothing on S yet (the binding above counts as one).  It deliberately does
 # NOT touch set-clipboard: that is a tmux SERVER option, so setting it would change your
 # whole tmux and not just TRuffle's sessions.  That is what this file is for.

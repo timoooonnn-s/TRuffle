@@ -1,20 +1,18 @@
-"""The main list as data: what is loaded, searched, sorted, marked and selected.
+"""The main list as data: what is loaded, searched, marked and selected.
 No curses here - App draws it and feeds it keys."""
 
-from ..inventory import (IPV4_LIKE, DataError, Device, build_devices, data_age, data_issues, read_table,
-                         typed_target)
-from ..results import KINDS, STATUS_COLUMNS
-from ..search import Fields, default_order, filter_devices
-from ..sorting import next_sort, sort_devices
+from ..inventory import IPV4_LIKE, DataError, Device, build_devices, data_issues, read_table, typed_target
+from ..results import STATUS_COLUMNS
+from ..search import Fields, default_order, filter_devices, single_layout
 
 
 class SwitchList(object):
 
     def __init__(self, cfg, store, results):
         self.cfg, self.store, self.results = cfg, store, results
-        self.loaded = []               # CSV order, used when sorting is switched off
-        self.devices = []              # sorted
-        self.view = []                 # sorted and searched: what is on screen
+        self.loaded = []               # CSV order, then your saved devices
+        self.devices = []              # the same list: what the search runs over
+        self.view = []                 # searched: what is on screen
         self.columns = list(cfg.columns)
         self.widths = []
         self.fields = {}               # lower-case header / label -> CSV header (for field:value)
@@ -22,15 +20,13 @@ class SwitchList(object):
         self.picked = {"name": "Name", "host": "IP"}     # the name and address columns
         self.issues = []
         self.load_error = None
-        self.data_age = None           # whole days since the device list was written
-        self.data_written = None       # when that was, for the exact date
         self.found = {}                # device -> (score, {column: positions}) of fuzzy words
         self.query = ""
-        self.sort_col, self.sort_desc = None, False
         self.cursor = 0
         # device key -> True, in the order you marked them.  A dict, not a set: the order
         # decides the pane order, and marks survive a new search (see marked_devices).
         self.marked = {}
+        self.layouts = {}              # saved pane layouts: name -> [device key, ...] (^P, @name)
 
     # -- loading ----------------------------------------------------------------
 
@@ -38,7 +34,6 @@ class SwitchList(object):
         """(Re)read the device list.  Returns the warnings worth a message (a list)."""
         keep = self.selected()
         warns = []
-        self.data_age, self.data_written = data_age(self.cfg.data)     # also after Ctrl-R
         try:
             report = {}
             headers, rows = read_table(self.cfg.data, report)
@@ -62,17 +57,12 @@ class SwitchList(object):
             self.issues = data_issues(devices, report["lines"], report["issues"], picked["name"])
         self.loaded += [self.make_device(name, host, "saved", login, user)
                         for host, name, login, user in self.store.load_saved()]
+        self.layouts = self.store.load_layouts()
         self.measure()
         if keep is not None:
             keep = next((d for d in self.loaded if d.host == keep.host and d.name == keep.name), None)
-        self.apply_sort(keep)
+        self.apply(keep)
         return warns
-
-    def data_stale(self):
-        """The device list has not been written for longer than data_max_age_days: the
-        export behind it has stopped, and nothing else in TRuffle would show it."""
-        return (self.data_age is not None and self.cfg.data_max_age_days > 0
-                and self.data_age > self.cfg.data_max_age_days)
 
     def measure(self):
         self.widths = [min(40, max([len(label) + 2] + [len(d.cells[i]) for d in self.loaded]))
@@ -90,14 +80,14 @@ class SwitchList(object):
         self.loaded.append(dev)
         self.measure()
         self.query = name
-        self.apply_sort(dev)
+        self.apply(dev)
         return dev
 
     def remove_saved(self, dev):
         self.loaded = [d for d in self.loaded if d is not dev]
         self.marked.pop(dev.key, None)
         self.measure()
-        self.apply_sort()
+        self.apply()
 
     def make_device(self, name, host, origin, login="radius", user=None):
         """A device that is not in the CSV: your saved one, or the address you typed."""
@@ -122,33 +112,21 @@ class SwitchList(object):
 
     # -- what is shown ------------------------------------------------------------
 
-    def ncols(self):
-        return len(self.columns) + len(STATUS_COLUMNS)
-
     def selected(self):
         return self.view[self.cursor] if 0 <= self.cursor < len(self.view) else None
 
-    def column_states(self):
-        """One {host: state} per status column, in STATUS_COLUMNS order."""
-        return [self.results.states[kind] for kind in KINDS]
-
-    def apply_sort(self, keep=None):
-        # A reload can leave fewer columns than the sort was set on - another export, or
-        # the list gone and only your own devices left (D55).  The column the sort named
-        # does not exist any more, so the sort goes, exactly as ESC clears it.  Sorting
-        # by a status column (F6 / F7) and reloading then crashed TRuffle.
-        if self.sort_col is not None and self.sort_col >= self.ncols():
-            self.sort_col, self.sort_desc = None, False
-        self.devices = sort_devices(self.loaded, self.sort_col, self.sort_desc, self.column_states())
+    def apply(self, keep=None):
+        """The loaded devices changed: search them again.  (The F-key column sort is gone:
+        nobody used it - the list keeps the CSV order, the search orders by match.)"""
+        self.devices = list(self.loaded)
         self.refilter(keep)
 
     def refilter(self, keep=None):
         keep = keep or self.selected()
         self.found = {}
         view = filter_devices(self.devices, self.query, self.fields, self.results.states,
-                              self.store.recent, self.found, marked=self.marked)
-        if self.sort_col is None:
-            view = default_order(view, self.query, self.store.recent, self.found)
+                              self.store.recent, self.found, marked=self.marked, layouts=self.layouts)
+        view = default_order(view, self.query, self.store.recent, self.found, self.layouts)
         typed = self.typed_device(view)
         if typed is not None:
             if keep is not None and keep.origin == "typed" and keep.name == typed.name:
@@ -163,24 +141,10 @@ class SwitchList(object):
         if self.view and self.view[0].origin == "typed":
             self.cursor = 0        # what you just typed - never the 10.1.2.30 that was selected
 
-    def set_sort(self, col, desc=None):
-        """col None = original order.  Without desc: ascending -> descending -> off.
-        Returns False for a column that does not exist."""
-        if col is not None and col >= self.ncols():
-            return False
-        if desc is None:
-            self.sort_col, self.sort_desc = next_sort(self.sort_col, self.sort_desc, col)
-        else:
-            self.sort_col, self.sort_desc = col, desc
-        self.apply_sort()
-        return True
-
     def status_changed(self, keep=None, force=False):
-        """New ping / ssh results: keep a status sort and ping: / ssh: searches up to
-        date.  force also covers is:recent after a session."""
-        if self.sort_col is not None and self.sort_col >= len(self.columns):
-            self.apply_sort(keep)                       # includes a refilter
-        elif force or "ping:" in self.query.lower() or "ssh:" in self.query.lower():
+        """New ping / ssh results: keep ping: / ssh: searches up to date.  force also
+        covers is:recent after a session."""
+        if force or "ping:" in self.query.lower() or "ssh:" in self.query.lower():
             self.refilter(keep)
 
     def move(self, delta):
@@ -188,6 +152,32 @@ class SwitchList(object):
 
     def move_to(self, index):
         self.cursor = max(0, min(len(self.view) - 1, index))
+
+    # -- saved pane layouts ---------------------------------------------------------
+
+    def layout(self):
+        """The saved layout the search is (exactly one @name), or None."""
+        return single_layout(self.query, self.layouts)
+
+    def layout_devices(self, name):
+        """(the devices of a layout in its pane order, the keys no device has any more)."""
+        first = {}
+        for d in self.loaded:
+            first.setdefault(d.key.lower(), d)
+        keys = self.layouts.get(name, [])
+        return ([first[k.lower()] for k in keys if k.lower() in first],
+                [k for k in keys if k.lower() not in first])
+
+    def save_layout(self, name, devices):
+        self.store.save_layout(name, [d.key for d in devices])
+        if not self.store.error:
+            self.layouts = self.store.load_layouts()
+
+    def forget_layout(self, name):
+        self.store.forget_layout(name)
+        if not self.store.error:
+            self.layouts = self.store.load_layouts()
+        self.refilter()
 
     # -- marks --------------------------------------------------------------------
 

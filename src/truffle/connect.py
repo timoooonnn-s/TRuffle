@@ -66,10 +66,12 @@ def remove_host_key(host, known_hosts):
     return True, output
 
 
-def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRuffle", console=None):
+def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRuffle", console=None,
+             on_start=None):
     """Connect, offering to replace a changed host key; returns the last SessionResult.
     record(result) runs after every attempt BEFORE any question - a pane killed while it
-    waits must not lose it (D45).  console: makes a fresh ConsoleLogin per attempt."""
+    waits must not lose it (D45).  console: makes a fresh ConsoleLogin per attempt.
+    on_start: passed to run_session - called once a session has started."""
     key_removed, command = False, None
     wrapper = os.path.basename(cfg.ssh_command[0])
     while True:
@@ -92,7 +94,7 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
             if error:
                 notes.say(error)
         try:
-            result = run_session(argv, password, log, console=login)
+            result = run_session(argv, password, log, console=login, on_start=on_start)
         finally:
             if log is not None:
                 log.close()
@@ -104,19 +106,14 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
             if error:
                 notes.say(error)
         record(result)
-        if command is None and cfg.ssh_fallback != "no" and wrapper_could_not_run(argv, result):
+        if command is None and wrapper_could_not_run(argv, result):
             # ssh_command could not be RUN - chromaterm missing from this host's PATH, a
             # dead venv, a bad shebang.  Nothing reached the device, so the plain ssh
             # TRuffle uses by default is a safe second try, and for `ct` it costs only the
             # colours (D61).  Never for a connection that failed: see wrapper_could_not_run.
-            if cfg.ssh_fallback == "yes":
-                notes.say("%s could not be run - connecting with plain ssh instead" % wrapper)
-            else:
-                answer = notes.ask("%s could not be run: %s" % (wrapper, result.last_line[:120]),
-                                   "It is not on this host's PATH, or not executable.",
-                                   "Connect to %s (%s) with plain ssh instead? [y/N] " % (name, host))
-                if answer not in (b"y", b"Y"):
-                    return result
+            # No question any more (config review 2026-12-06): one pane per device meant
+            # answering it nine times.
+            notes.say("%s could not be run - connecting with plain ssh instead" % wrapper)
             command = PLAIN_SSH
             continue
         if not result.hostkey_changed or result.auth_failed:

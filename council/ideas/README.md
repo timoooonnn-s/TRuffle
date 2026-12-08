@@ -14,6 +14,7 @@ Every idea is measured against the standing rules in [COUNCIL.md](../COUNCIL.md#
 | ~~Quick connect from the shell: `truffle bc01`~~ | **not needed** (user, feature review 2026-10-25) | |
 | ~~Forget the password after N idle minutes~~ | **BUILT, then changed**: D26 built `password_timeout` (idle minutes); now `password_lifetime = 600`, counted from when you typed it | was the *Warden*'s condition for background tmux sessions |
 | **Device-group settings** (ssh options, user, ... per group of devices, selected by a CSV column value) - was "per-device ssh profiles" | **parked** (user, 2026-10-25): only if load balancers and other device types join the list - that is under discussion | [ssh-profiles.md](ssh-profiles.md) |
+| **Certificate / key login hosts** (Linux machines and other daily hosts in the same list, no RADIUS password) | **parked** (user, 2026-12-08) | [certificate-login.md](certificate-login.md) |
 | Sort PING / SSH with more than ~10 columns (they are always the last columns, beyond `F12`) | **parked, keep in mind** (user, 2026-10-25): today 7 columns, so not a problem yet | [REVIEW-features.md](../REVIEW-features.md) B2 |
 | ~~Latency (ms)~~ | **BUILT** (D28), **REMOVED** (D36): ping is a reachability check, the `MS` column had no job left | |
 | `--check` shows the ssh crypto actually in force (`ssh -G`, local only, no traffic) | idea, cheap | answers the top troubleshooting row |

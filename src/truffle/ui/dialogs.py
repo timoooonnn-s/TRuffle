@@ -1,4 +1,4 @@
-"""The dialog windows: login, terminal-server line, your own devices, settings.  Each one draws on a
+"""The dialog windows: login, terminal-server line, your own devices, layouts, settings.  Each one draws on a
 Screen, reads keys until it is done and returns what was chosen - no TRuffle state."""
 
 import os
@@ -8,7 +8,7 @@ from ..config import valid_user
 from ..console import console_user, parse_console_lines
 from ..credentials import minutes_text
 from ..inventory import DEVICE_LOGINS, clean
-from ..state import CONSOLE_MODES, SERVER_MODES
+from ..state import CONSOLE_MODES, SERVER_MODES, valid_layout_name
 from .draw import fit, put, short_path
 
 
@@ -376,3 +376,49 @@ def settings_window(screen, rows):
     screen.draw_keys(y0 + len(rows) + 4 + len(note), x0 + 3, (("ESC", "close"),), right=x0 + width - 2)
     scr.refresh()
     return screen.read_key(-1)
+
+
+LAYOUT_NOTE = "Type @name in the search to bring it back; Enter there opens them all in tmux."
+
+
+def layout_dialog(screen, devices, name="", existing=(), error=None):
+    """Save the marked devices as a pane layout (^P): ask its name.  devices: their names
+    in pane order; existing: the layouts you have.  Returns the name, or None on ESC."""
+    scr, th, sym = screen.scr, screen.th, screen.sym
+    while True:
+        bw = min(66, scr.getmaxyx()[1] - 6)
+        listed = wrapped(", ".join(devices), bw - 6)[:3]
+        yours = wrapped("Yours: " + ", ".join(existing), bw - 6)[:2] if existing else []
+        note = wrapped(LAYOUT_NOTE, bw - 6)
+        bh = 9 + len(listed) + len(yours) + len(note)
+        y0, x0 = screen.draw_window("Save layout", "%d devices, in this pane order" % len(devices), bh, bw)
+        y = y0 + 2
+        for line in listed:
+            put(scr, y, x0 + 3, line, th.win_hint)
+            y += 1
+        y += 1
+        fw = max(6, bw - 18)
+        put(scr, y, x0 + 3, "Name", th.win_label)
+        put(scr, y, x0 + 14, " @" + name[-(fw - 3):].ljust(fw - 2), th.field)
+        put(scr, y, x0 + 16 + len(name[-(fw - 3):]), " ", th.cursor)
+        y += 1
+        if error:
+            put(scr, y, x0 + 3, fit(sym["dot"] + " " + error, max(0, bw - 6), sym["more"]).rstrip(), th.win_err)
+        y += 1
+        for line in yours + note:
+            put(scr, y, x0 + 3, line, th.win_hint)
+            y += 1
+        screen.draw_keys(y0 + bh - 2, x0 + 3, (("Enter", "save"), ("ESC", "cancel")), right=x0 + bw - 2)
+        scr.refresh()
+        key = screen.read_key(-1)
+        if key == "ESC":
+            return None
+        if key == "ENTER":
+            if not valid_layout_name(name):
+                error = "Letters, digits and - _ . only, up to 32 - it follows the @ in the search."
+            else:
+                return name
+        else:
+            edited = edit_field(name, key, keep=lambda c: valid_layout_name(c), limit=32)
+            if edited is not None:
+                name, error = edited, None

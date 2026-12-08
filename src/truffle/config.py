@@ -20,40 +20,33 @@ CONFIG_SECTION = "truffle"
 # day, 0 = until exit.  Expiry never touches a running session or tmux pane.
 PASSWORD_LIFETIME_MINUTES = 600
 
-# How old the device list may get before TRuffle says so, in days from when the file was
-# last written (truffle.conf: data_max_age_days).  The list is a hand-run export, so an
-# export nobody runs any more is invisible otherwise.  0 = never mention it.
-DATA_MAX_AGE_DAYS = 30
+# How many MB of session logs the cleanup at start lets pile up (truffle.conf: log_max_mb):
+# past it the oldest go.  Age alone (log_keep_days) does not stop a flood.  0 = no limit.
+LOG_MAX_MB = 500
 
 DEFAULTS = {
     "data": "data.csv",
-    "data_max_age_days": str(DATA_MAX_AGE_DAYS),
     "columns": "Name, IP, subnet, aliases:Alias, comment",
     "user": "",
-    "manual_user": "",
     "ssh_command": "ssh",
-    "ssh_fallback": "ask",
     "ssh_options": "",
-    "connect_timeout": "10",
     "session_log": "no",
     "log_dir": "",              # unset: <state_dir>/logs, so it follows state_dir
     "log_keep_days": "180",
+    "log_max_mb": str(LOG_MAX_MB),
     "state_dir": "",
-    "ping_timeout": "1",
     "password_lifetime": str(PASSWORD_LIFETIME_MINUTES),
     "charset": "auto",
     "tmux": "yes",
-    "tmux_history": "20000",
-    "tmux_mouse": "keep",
     "console_hosts": "*-*-ts?-*",
-    "console_login": "{user}:{port}",
-    "console_port_base": "7000",
-    "console_login_wait": "240",
 }
+# Options the config review of 2026-12-06 took out: now fixed values (the Config defaults
+# below) or gone with their feature.  An old truffle.conf that still sets one keeps
+# working - the value is ignored, and `truffle --check` says so.
+RETIRED_OPTIONS = ("data_max_age_days", "manual_user", "ssh_fallback", "connect_timeout", "ping_timeout",
+                   "tmux_history", "tmux_mouse", "console_login", "console_port_base", "console_login_wait")
 PATH_OPTIONS = ("data", "log_dir", "state_dir")       # relative = relative to the file that set it
 CHARSET_SETTINGS = ("auto", "unicode", "ascii")
-MOUSE_SETTINGS = ("keep", "yes", "no")        # tmux_mouse: inherit / on / off
-FALLBACK_SETTINGS = ("ask", "yes", "no")     # ssh_fallback: ask / go ahead / never (D61)
 
 
 class ConfigError(Exception):
@@ -62,32 +55,31 @@ class ConfigError(Exception):
 
 @dataclasses.dataclass
 class Config:
-    """The resolved settings.  The Ctrl-G screen changes session_log, debug, tmux and
-    charset_setting while TRuffle runs; nothing is ever written back to truffle.conf."""
+    """The resolved settings.  The Ctrl-G screen changes session_log and debug while
+    TRuffle runs; nothing is ever written back to truffle.conf."""
     files: list                 # the config files that were read, in order
     data: str                   # the device list
-    data_max_age_days: int      # say so when the list is older than this, 0 = never
     columns: list               # [(CSV header, table label)]
     user: str
     ssh_command: list
-    ssh_fallback: str           # ask / yes / no - plain ssh when ssh_command cannot be run
     ssh_options: list
-    connect_timeout: int
     session_log: bool
     log_dir: str                # unset in truffle.conf: <state_dir>/logs
     log_keep_days: int          # session logs older than this are deleted at start, 0 = never
+    log_max_mb: int             # past this the oldest session logs go at start, 0 = no limit
     state_dir: str
-    ping_timeout: int
     password_lifetime: int      # minutes, 0 = until TRuffle exits
     charset_setting: str        # auto / unicode / ascii
     tmux: bool
-    tmux_history: int           # scrollback lines per pane, 0 = leave tmux's own setting
-    tmux_mouse: str             # keep / yes / no - the mouse in TRuffle's own panes
     console_hosts: list         # lower-case name patterns of terminal servers
-    console_login: str          # "{user}:{port}"
-    console_port_base: int
-    console_login_wait: int
-    manual_user: str = ""       # pre-filled user of a saved device you log in to by hand (D56)
+    # Fixed since the config review (2026-12-06) - no longer in truffle.conf:
+    connect_timeout: int = 10           # seconds for a device to answer the ssh connection
+    ping_timeout: int = 1               # seconds for a ping reply
+    tmux_history: int = 20000           # scrollback lines per TRuffle tmux pane
+    console_login: str = "{user}:{port}"    # the terminal-server login: timmy + line 12 -> timmy:7012
+    console_port_base: int = 7000
+    console_login_wait: int = 240       # seconds for a device behind a terminal server to answer
+    retired: list = dataclasses.field(default_factory=list)    # retired options truffle.conf still sets
     debug: bool = False
     config_file: str = None     # --config FILE, passed on to tmux panes
     started: float = dataclasses.field(default_factory=time.time)   # logs since then are "this session's"
@@ -161,8 +153,8 @@ def user_config_path():
 
 def read_config_files(paths):
     """Merge the [truffle] sections of the files that exist.  Returns (raw values, the
-    folder each path option was set in, files read)."""
-    raw, bases, read = dict(DEFAULTS), {}, []
+    folder each path option was set in, files read, retired options that were set)."""
+    raw, bases, read, retired = dict(DEFAULTS), {}, [], []
     for path in paths:
         if not os.path.isfile(path):
             continue
@@ -175,13 +167,16 @@ def read_config_files(paths):
         if not parser.has_section(CONFIG_SECTION):
             raise ConfigError("%s: missing the [%s] section" % (path, CONFIG_SECTION))
         for key, value in parser.items(CONFIG_SECTION):
+            if key in RETIRED_OPTIONS:
+                retired.append("%s: %s" % (path, key))
+                continue
             if key not in DEFAULTS:
                 raise ConfigError("%s: unknown option '%s'" % (path, key))
             raw[key] = value.strip()
             if key in PATH_OPTIONS:
                 bases[key] = os.path.dirname(os.path.abspath(path))
         read.append(path)
-    return raw, bases, read
+    return raw, bases, read, retired
 
 
 def resolve_path(value, base):
@@ -213,7 +208,7 @@ def load_config(args):
         if not os.path.isfile(args.config):
             raise ConfigError("config file not found: %s" % args.config)
         paths.append(args.config)
-    raw, bases, files = read_config_files(paths)
+    raw, bases, files, retired = read_config_files(paths)
 
     data = resolve_path(raw["data"] or DEFAULTS["data"], bases.get("data", INSTALL_DIR))
     if args.data:
@@ -229,8 +224,6 @@ def load_config(args):
     user = raw["user"] or default_user()
     if user and not valid_user(user):
         raise ConfigError("user: '%s' is not a valid user name" % user)
-    if raw["manual_user"] and not valid_user(raw["manual_user"]):
-        raise ConfigError("manual_user: '%s' is not a valid user name" % raw["manual_user"])
     try:
         ssh_command = command_words(raw["ssh_command"], program=True) or ["ssh"]
         ssh_options = command_words(raw["ssh_options"])
@@ -239,54 +232,24 @@ def load_config(args):
     charset = "ascii" if args.ascii else (raw["charset"] or "auto").lower()
     if charset not in CHARSET_SETTINGS:
         raise ConfigError("charset: use auto, unicode or ascii")
-    # Three values, not yes/no: "no" has to be able to mean OFF.  The user's own
-    # ~/.tmux.conf may well say `set -g mouse on`, and TRuffle's sessions inherit that -
-    # so a plain "not yes" would leave the mouse on and the option would look broken.
-    tmux_mouse = (raw["tmux_mouse"] or "keep").strip().lower()
-    if tmux_mouse in ("1", "true", "on"):
-        tmux_mouse = "yes"
-    elif tmux_mouse in ("0", "false", "off"):
-        tmux_mouse = "no"
-    if tmux_mouse not in MOUSE_SETTINGS:
-        raise ConfigError("tmux_mouse: use keep, yes or no")
-    # yes/no would do, but "ask" is the point: a wrapper that cannot be run is worth one
-    # keystroke, and in a tmux pane per device "yes" saves answering it nine times (D61).
-    ssh_fallback = (raw["ssh_fallback"] or "ask").strip().lower()
-    if ssh_fallback in ("1", "true", "on"):
-        ssh_fallback = "yes"
-    elif ssh_fallback in ("0", "false", "off"):
-        ssh_fallback = "no"
-    if ssh_fallback not in FALLBACK_SETTINGS:
-        raise ConfigError("ssh_fallback: use ask, yes or no")
-    console_login = raw["console_login"] or DEFAULTS["console_login"]
-    if "{port}" not in console_login or re.search(r"\{(?!user\}|port\})", console_login):
-        raise ConfigError("console_login: use {user} and {port}, e.g. {user}:{port}")
 
     return Config(
         files=files,
         data=data,
-        data_max_age_days=parse_int(raw["data_max_age_days"], "data_max_age_days", 0, 3650),
         columns=parse_columns(raw["columns"]),
         user=user,
         ssh_command=ssh_command,
-        ssh_fallback=ssh_fallback,
         ssh_options=ssh_options,
-        connect_timeout=parse_int(raw["connect_timeout"], "connect_timeout", 1, 300),
         session_log=args.log or parse_bool(raw["session_log"], "session_log"),
         log_dir=log_dir,
         log_keep_days=parse_int(raw["log_keep_days"], "log_keep_days", 0, 3650),
+        log_max_mb=parse_int(raw["log_max_mb"], "log_max_mb", 0, 1000000),
         state_dir=state_dir,
-        ping_timeout=parse_int(raw["ping_timeout"], "ping_timeout", 1, 30),
         password_lifetime=parse_int(raw["password_lifetime"], "password_lifetime", 0, 1440),
         charset_setting=charset,
         tmux=parse_bool(raw["tmux"], "tmux"),
-        tmux_history=parse_int(raw["tmux_history"], "tmux_history", 0, 200000),
-        tmux_mouse=tmux_mouse,
         console_hosts=[p.lower() for p in re.split(r"[\s,]+", raw["console_hosts"]) if p],
-        console_login=console_login,
-        console_port_base=parse_int(raw["console_port_base"], "console_port_base", 0, 65000),
-        console_login_wait=parse_int(raw["console_login_wait"], "console_login_wait", 10, 900),
-        manual_user=raw["manual_user"],
+        retired=retired,
         debug=args.debug,
         config_file=args.config,
     )

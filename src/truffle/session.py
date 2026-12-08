@@ -11,6 +11,7 @@ import select
 import signal
 import sys
 import termios
+import threading
 import time
 import tty
 import warnings
@@ -288,7 +289,7 @@ def started_text(text):
                for line in lines)
 
 
-def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=None):
+def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=None, on_start=None):
     """Run argv (ssh) on a pty connected to our terminal and return a SessionResult.
     The password is typed once, at the first prompt, unless you typed first; a second
     prompt aborts (D3).  console: a ConsoleLogin for a terminal server; its EXIT_KEY ends
@@ -297,7 +298,10 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
 
     A wrapper that runs ssh on a terminal of its own (D53) switches ours to raw mode
     before ssh has even asked for the password.  Raw mode then says nothing: the session
-    counts as started at the first line after the login that is not ssh's."""
+    counts as started at the first line after the login that is not ssh's.
+
+    on_start: called once, in a thread of its own, as soon as the session has started -
+    a tmux pane uses it to say it is logged in (synchronized panes wait for all of them)."""
     in_fd = sys.stdin.fileno() if in_fd is None else in_fd
     out_fd = sys.stdout.fileno() if out_fd is None else out_fd
     result = SessionResult()
@@ -353,6 +357,9 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
                 else:
                     result.started = True
                     result.events.append("ssh switched the terminal to raw mode -> session started")
+            if result.started and on_start is not None:
+                threading.Thread(target=on_start, daemon=True).start()     # tmux may be slow
+                on_start = None
             if master in ready:
                 try:
                     data = os.read(master, 65536)

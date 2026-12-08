@@ -23,7 +23,7 @@ class TestHelpPage(TempDir):
 
     def sections(self):
         cfg = config.load_config(args())
-        return pages.help_sections(cfg, 7, 42)
+        return pages.help_sections(cfg, 42)
 
     def text(self):
         return "\n".join(" ".join(e[1:]) for e in self.sections())
@@ -34,7 +34,7 @@ class TestHelpPage(TempDir):
             self.assertIn(command, documented, "help page does not document the '%s' command" % command)
 
     def test_the_esc_chain_names_every_step_it_does(self):
-        """The ESC key walks search -> running ping -> marks -> sort.  The help page used
+        """The ESC key walks search -> running ping -> marks.  The help page used
         to skip the marks step, which is exactly the kind of drift this page is data for."""
         items = [e for e in self.sections() if e[0] == "item"]
         index = next(i for i, e in enumerate(items) if e[1] == "ESC")
@@ -44,13 +44,14 @@ class TestHelpPage(TempDir):
                 break
             esc += " " + entry[2]
         esc = esc.lower()
-        for step in ("search", "mark", "ping", "sort"):
+        for step in ("search", "mark", "ping"):
             self.assertIn(step, esc, "the help page's ESC entry (%r) does not mention '%s'" % (esc, step))
 
     def test_no_removed_feature_is_still_advertised(self):
         text = self.text().lower()
         for gone in ("ssh check", "traceroute", "tracepath", "no-answer", "ping + ssh",
                      "next / previous sort column",      # Tab sorts no longer, it marks
+                     "sort by column", "f1..", "live ping",           # F-key sort cut (review 2026-12-06)
                      "batch ping",                       # merged into ping (D35)
                      "^f", "favourite", "is:fav",          # favourites cut (D50)
                      "screen symbols",                     # Ctrl-G c cut (D50)
@@ -67,71 +68,23 @@ class TestHelpPage(TempDir):
 
 class TestHelpPageSetup(TempDir):
     def test_the_setup_block_names_when_the_list_was_written(self):
-        """Where you look things up: the Setup block says the date and the age, also when
-        the age is nowhere else because data_max_age_days is 0."""
+        """Where you look things up: the Setup block says the date and the age - since the
+        stale-list warning was cut (review 2026-12-06) the only place that does."""
         csv = self.write("sw.csv", "Name;IP\nab-1;10.0.0.1\n")
         when = time.time() - 43 * 86400 - 60
         os.utime(csv, (when, when))
-        conf = self.write("c.conf", "[truffle]\ndata = %s\ndata_max_age_days = 0\n" % csv)
+        conf = self.write("c.conf", "[truffle]\ndata = %s\n" % csv)
         cfg = config.load_config(args(config=conf))
-        text = "\n".join(" ".join(e[1:]) for e in pages.help_sections(cfg, 7, 1))
+        text = "\n".join(" ".join(e[1:]) for e in pages.help_sections(cfg, 1))
         self.assertIn("43 days ago", text)
         self.assertIn(time.strftime("%Y-%m-%d", time.localtime(when)), text)
 
     def test_without_a_device_list_it_says_nothing_about_a_date(self):
         conf = self.write("c.conf", "[truffle]\ndata = %s/nope.csv\n" % self.tmp)
         cfg = config.load_config(args(config=conf))
-        text = "\n".join(" ".join(e[1:]) for e in pages.help_sections(cfg, 7, 0))
+        text = "\n".join(" ".join(e[1:]) for e in pages.help_sections(cfg, 0))
         self.assertIn("nope.csv", text)
         self.assertNotIn("written", text)
-
-
-class TestDeviceListAge(TempDir):
-    """The age of the device list (a hand-run export): when nobody runs it any more,
-    every device is still there and nothing in the list itself looks wrong."""
-
-    def list_aged(self, days, extra=""):
-        csv = self.write("sw.csv", "Name;IP\nab-1;10.0.0.1\n")
-        when = time.time() - days * 86400 - 60
-        os.utime(csv, (when, when))
-        conf = self.write("c.conf", "[truffle]\ndata = %s\ncolumns = Name, IP\n%s" % (csv, extra))
-        lst = switchlist.SwitchList(config.load_config(args(config=conf)),
-                                    state.UserState(os.path.join(self.tmp, "st")), Results())
-        lst.load()
-        return lst
-
-    def test_a_fresh_list_says_nothing(self):
-        lst = self.list_aged(2)
-        self.assertEqual(lst.data_age, 2)
-        self.assertFalse(lst.data_stale())
-
-    def test_the_threshold_is_the_last_good_day(self):
-        self.assertFalse(self.list_aged(30).data_stale())        # exactly 30: still fine
-        self.assertTrue(self.list_aged(31).data_stale())
-
-    def test_zero_switches_it_off(self):
-        lst = self.list_aged(400, "data_max_age_days = 0\n")
-        self.assertEqual(lst.data_age, 400)                      # still known, never shown
-        self.assertFalse(lst.data_stale())
-
-    def test_a_reload_picks_up_a_new_export(self):
-        """Ctrl-R: re-exporting the list must clear the note without a restart."""
-        lst = self.list_aged(43)
-        self.assertTrue(lst.data_stale())
-        with open(lst.cfg.data, "a") as f:
-            f.write("ab-2;10.0.0.2\n")
-        lst.load()
-        self.assertEqual(lst.data_age, 0)
-        self.assertFalse(lst.data_stale())
-
-    def test_without_a_list_there_is_no_age(self):
-        conf = self.write("c.conf", "[truffle]\ndata = %s/nope.csv\n" % self.tmp)
-        lst = switchlist.SwitchList(config.load_config(args(config=conf)),
-                                    state.UserState(os.path.join(self.tmp, "st")), Results())
-        lst.load()
-        self.assertIsNotNone(lst.load_error)
-        self.assertIsNone(lst.data_age)
-        self.assertFalse(lst.data_stale())
 
 
 class TestLoginWindowText(unittest.TestCase):
@@ -420,7 +373,7 @@ class TestStatusAge(unittest.TestCase):
 
 
 class TestSwitchList(TempDir):
-    """The main list as data: marks, the is:marked search, sorting off and on."""
+    """The main list as data: marks, the is:marked search."""
 
     def make(self):
         csv = self.write("sw.csv", "Name;IP\nab-1;10.0.0.1\nab-2;10.0.0.2\ncd-1;10.0.0.3\n")
@@ -451,33 +404,25 @@ class TestSwitchList(TempDir):
         lst.move(1)
         self.assertIsNone(lst.selected())
 
-    def test_a_sort_whose_column_is_gone_after_a_reload_is_dropped(self):
-        """Sorting by PING / SSH (F6 / F7) and then reloading a list with fewer columns -
-        another export, or the list unreadable and only your own devices left (D55) -
-        indexed past the status columns and killed TRuffle on the next draw."""
-        csv_path = self.write("wide.csv", "Name;IP;subnet;aliases;comment\n"
-                                          "ab-1;10.0.0.1;ber;Core;5520\n")
-        conf = self.write("wide.conf", "[truffle]\ndata = %s\n" % csv_path)
-        st = state.UserState(os.path.join(self.tmp, "st"))
-        st.save_device("10.0.0.9", "lab-box")                     # survives the reload
-        lst = switchlist.SwitchList(config.load_config(args(config=conf)), st, Results())
-        lst.load()
-        self.assertEqual(lst.ncols(), 7)                          # 5 columns + PING + SSH
-        self.assertTrue(lst.set_sort(lst.ncols() - 1))            # the SSH column, F7
-        os.unlink(csv_path)                                       # the export is gone
-        lst.load()                                                # Ctrl-R
-        self.assertEqual(lst.ncols(), 4)                          # fallback: Name, IP + both
-        self.assertIsNotNone(lst.load_error)
-        self.assertIsNone(lst.sort_col)                           # dropped, like ESC does
-        self.assertEqual([d.name for d in lst.view], ["lab-box"])
-        self.assertTrue(lst.set_sort(0))                          # and sorting works again
 
-    def test_a_status_sort_follows_new_results(self):
-        lst = self.make()
-        self.assertTrue(lst.set_sort(lst.ncols() - 1))            # the SSH column
-        lst.results.set("ssh", "10.0.0.3", "failed", 100)
-        lst.status_changed()
-        self.assertEqual(lst.view[0].name, "cd-1")                # problems first
+class TestLayoutsInTheList(TempDir):
+    def test_a_layout_names_its_devices_and_what_is_gone(self):
+        lst = TestSwitchList.make(self)
+        lst.set_query("cd")
+        lst.toggle_mark(lst.selected())
+        lst.set_query("ab-1")
+        lst.toggle_mark(lst.selected())
+        lst.save_layout("pair", lst.marked_devices())
+        lst.set_query("@pair")
+        self.assertEqual(lst.layout(), "pair")
+        self.assertEqual([d.name for d in lst.view], ["cd-1", "ab-1"])            # pane order
+        lst.store.save_layout("pair", ["cd-1", "gone-9", "ab-1"])
+        lst.load()
+        devices, missing = lst.layout_devices("pair")
+        self.assertEqual(([d.name for d in devices], missing), (["cd-1", "ab-1"], ["gone-9"]))
+        lst.forget_layout("pair")
+        self.assertIsNone(lst.layout())
+        self.assertEqual(lst.view, [])
 
 
 class TestTypedAndSavedDevices(TempDir):

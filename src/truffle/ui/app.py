@@ -8,7 +8,7 @@
    ─────────────────────────────────────────────────────────────────      rule
  ▌+ ber-core-01  192.0.2.1    ...                        ● up 5m  ● ok 2h rows
 ───────────────────────────────────────────────────────────────────────  rule
- ESC clear search  Enter run  ←→ command  Tab mark  ^A all  F1-F7 sort   footer
+ ESC clear search  Enter run  ←→ command  Tab mark  ^A all  ^G settings  footer
 """
 
 import os
@@ -17,19 +17,19 @@ import time
 
 from .. import CREDIT
 from ..credentials import Credentials
-from ..inventory import days_text, valid_host
-from ..logs import logs_since, prune_logs
-from ..ping import PING_ENV, BatchPing, ProcStream, ping_argv, stream_verdict
+from ..inventory import valid_host
+from ..logs import keep_text, logs_since, prune_logs
+from ..ping import BatchPing
 from ..console import is_console_name, is_console_server
 from ..export import export_csv, export_path
-from ..results import KINDS, STATUS_COLUMNS
+from ..results import KINDS, PING_UP, STATUS_COLUMNS
 from ..search import field_hint, known_field
 from ..state import UserState
 from ..terminal import which
-from ..tmux import PaneSessions
+from ..tmux import MAX_PANES, PaneSessions
 from .actions import Actions
-from .dialogs import save_dialog, settings_window
-from .draw import fit, fit_widths, put, row_hint_slot, short_path, status_cell
+from .dialogs import layout_dialog, save_dialog, settings_window
+from .draw import fit, fit_widths, put, row_hint_slot, status_cell
 from .pages import COMMANDS, details_lines, help_lines, log_lines
 from .screen import Screen
 from .switchlist import SwitchList
@@ -59,6 +59,7 @@ class App(object):
         self.list = SwitchList(cfg, self.store, self.results)
         self.actions = Actions(cfg, self.screen, self.list, self.store, self.results, self.creds, self.panes)
         self.batch = None
+        self.batch_label = None        # the device name of a one-device ping
         self.cmd = 0                   # the selected command
         self.top = 0                   # first row on screen
         self.body_h = 1                # rows the table has room for
@@ -68,14 +69,9 @@ class App(object):
         pruned, prune_error = prune_logs(cfg)
         if self.store.error or prune_error:
             self.message(self.store.error or prune_error, error=True, seconds=15)
-        elif self.list.data_stale() and not self.list.issues:
-            self.message("Device list: %s old, written %s (data_max_age_days in truffle.conf)"
-                         % (days_text(self.list.data_age),
-                            time.strftime("%Y-%m-%d", time.localtime(self.list.data_written))),
-                         error=True, seconds=20)
         elif pruned and not self.list.load_error and not self.list.issues:
-            self.message("Deleted %d session log%s older than %d days (log_keep_days in truffle.conf)"
-                         % (pruned, "" if pruned == 1 else "s", cfg.log_keep_days), seconds=10)
+            self.message("Deleted %d old session log%s - %s"
+                         % (pruned, "" if pruned == 1 else "s", keep_text(cfg)), seconds=10)
         elif self.results.checked and not self.list.load_error and not self.list.issues:
             self.message("Ping / SSH results from the last check (%s) - ping refreshes them"
                          % time.strftime("%Y-%m-%d %H:%M", time.localtime(self.results.newest())), seconds=8)
@@ -137,12 +133,12 @@ class App(object):
             right = "%d marked %s %s" % (len(lst.marked), sym["sep"], right)
         if self.panes.mine:
             right = "%d tmux %s %s" % (len(self.panes.mine), sym["sep"], right)
-        if lst.data_stale():        # the one thing about the list you cannot see in it
-            right = "list %dd old %s %s" % (lst.data_age, sym["sep"], right)
         hints = [("Enter", "run"), (sym["lr"], "command"), ("Tab", "mark"), ("^A", "all"), ("^E", "export"),
-                 ("^G", "settings"), ("F1-F%d" % lst.ncols(), "sort"), ("^C", "quit")]
+                 ("^G", "settings"), ("^C", "quit")]
         if self.panes.mine:
             hints[3:3] = [("^T", "back to tmux"), ("^K", "close tmux")]
+        if len(lst.marked) >= 2 or lst.layout():
+            hints.insert(1, ("^P", "save layout" if len(lst.marked) >= 2 else "delete layout"))
         dev = lst.selected()
         if dev is not None and dev.origin != "csv":
             hints.insert(0, ("^N", "save" if dev.origin == "typed" else "change"))
@@ -189,7 +185,7 @@ class App(object):
                 x += len(text)
         put(scr, y, x, " ", th.cursor)
         if not query:
-            put(scr, y, 7, "type to search %s bc01  *-w4  w3|w4  type:core  ping:down  -test" % sym["sep"],
+            put(scr, y, 7, "type to search %s ab12s34  *-w4  w3|w4  type:core  ping:down  -test" % sym["sep"],
                 th.placeholder)
 
     def draw_table(self, y_head, h, w):
@@ -204,8 +200,6 @@ class App(object):
         for i, label in enumerate(labels):
             label = label.upper()
             put(scr, y_head, x, fit(label, widths[i], sym["more"]), th.head)
-            if i == lst.sort_col and len(label) + 2 <= widths[i]:
-                put(scr, y_head, x + len(label) + 1, sym["down"] if lst.sort_desc else sym["up"], th.sort)
             x += widths[i] + 2
         put(scr, y_head + 1, TABLE_X, sym["hline"] * (sum(widths) + 2 * (len(widths) - 1)), th.rule)
 
@@ -215,6 +209,10 @@ class App(object):
         if not lst.view:
             if lst.load_error:
                 text, attr = lst.load_error, th.err
+            elif lst.devices and lst.query.strip().startswith("@") and len(lst.query.split()) == 1:
+                text, attr = ("No layout '%s'  %s  %s" % (
+                    lst.query.strip(), sym["sep"], "yours: " + "  ".join("@" + n for n in lst.layouts)
+                    if lst.layouts else "mark 2+ devices with Tab, then ^P saves them as one"), th.placeholder)
             elif lst.devices:
                 hint = field_hint(lst.query, lst.fields)
                 text, attr = "No device matches '%s'  %s  %s" % (
@@ -319,7 +317,11 @@ class App(object):
         if self.batch and not self.batch.running and not self.batch.reported:
             self.batch.reported = True
             if not self.batch.cancelled:
-                self.message("Ping done: %s" % self.batch.summary(), seconds=20)
+                if self.batch_label is None:
+                    self.message("Ping done: %s" % self.batch.summary(), seconds=20)
+                else:
+                    self.message("Ping %s: %s" % (self.batch_label, self.batch.single_text()),
+                                 error=self.batch.counts.get(PING_UP) is None, seconds=8)
             self.save_results()
             self.list.status_changed()
 
@@ -348,9 +350,6 @@ class App(object):
             return self.execute()
         elif key in ("TAB", "BTAB"):
             self.mark(key)
-        elif key.startswith("F") and key[1:].isdigit():
-            if lst.set_sort(int(key[1:]) - 1) and lst.sort_col is None:
-                self.message("Original order")
         elif key == "BACKSPACE":
             if lst.query:
                 lst.set_query(lst.query[:-1])
@@ -373,6 +372,8 @@ class App(object):
             self.settings()
         elif key == "CTRL_N":
             self.own_device()
+        elif key == "CTRL_P":
+            self.pane_layout()
         elif key == "CTRL_R":
             self.load()
             if not lst.load_error:
@@ -406,7 +407,7 @@ class App(object):
 
     def escape_step(self):
         """What the next ESC does, as (step, footer text), or None: search, running ping,
-        marks, sort - one step per ESC.  The ping comes before the marks: a ping needs 2+
+        marks - one step per ESC.  The ping comes before the marks: a ping needs 2+
         marks, so they are ALWAYS set while one runs, and clearing them first made the
         footer's "ESC cancels" a lie."""
         lst = self.list
@@ -416,8 +417,6 @@ class App(object):
             return "ping", "cancel ping"
         if lst.marked:
             return "marks", "clear %d mark%s" % (len(lst.marked), "" if len(lst.marked) == 1 else "s")
-        if lst.sort_col is not None:
-            return "sort", "clear sort"
         return None
 
     def escape(self):
@@ -430,12 +429,9 @@ class App(object):
         elif step[0] == "ping":
             self.batch.cancel()
             self.message("Ping cancelled")
-        elif step[0] == "marks":
+        else:
             lst.marked.clear()
             self.message("Marks cleared")
-        else:
-            lst.set_sort(None, desc=False)
-            self.message("Original order")
 
     def mark_all(self):
         """Ctrl-A: mark every device in the current view - or, when they all are marked
@@ -486,7 +482,7 @@ class App(object):
         if command == "exit":
             return False
         if command == "help":
-            self.screen.show_text("help", lines=help_lines(self.screen.th, self.cfg, self.list.ncols(),
+            self.screen.show_text("help", lines=help_lines(self.screen.th, self.cfg,
                                                            len(self.list.devices)))
             return True
         if command in ("ssh", "ping") and self.run_on_marks(command):
@@ -512,13 +508,19 @@ class App(object):
         return True
 
     def run_on_marks(self, command):
-        """With 2+ usable marks ssh / ping act on them, whatever is selected (D38).  False =
-        the selected row is meant."""
+        """With 2+ usable marks ssh / ping act on them, whatever is selected (D38) - and
+        with none, on the layout the search is (@name).  False = the selected row is meant."""
         marked = [d for d in self.list.marked_devices() if valid_host(d.host)]
+        layout = self.list.layout() if not self.list.marked else None
+        missing = []
+        if layout is not None:
+            marked, missing = self.list.layout_devices(layout)
+            marked = [d for d in marked if valid_host(d.host)]
         if len(marked) < 2:
             return False
         if command == "ping":
             self.start_batch(marked)
+            self.layout_missing(layout, missing)
             return True
         servers = [d for d in marked if is_console_server(self.cfg, d)]
         if servers:           # terminal servers among the marks: ask their lines (D51)
@@ -530,30 +532,23 @@ class App(object):
         for d in marked:
             if d.key in opened:
                 self.list.marked.pop(d.key, None)
+        self.layout_missing(layout, missing)
         return True
 
-    def ping(self, dev):
-        stream = ProcStream(ping_argv(dev.host, 4, max(2, self.cfg.ping_timeout)), env=PING_ENV)
-        try:
-            self.screen.show_text("ping %s (%s)" % (dev.name, dev.host), stream=stream)
-        finally:
-            # also when TRuffle is closed with the ping still on screen (D48): the
-            # replies that came are a verdict, and it is saved before TRuffle goes
-            self.record_ping(dev, stream)
+    def layout_missing(self, layout, missing):
+        """A layout names devices the list no longer has: say so after what opened."""
+        if missing:
+            self.message("Layout @%s: %s no longer in the list - opened the others"
+                         % (layout, ", ".join(missing[:3]) + (" ..." if len(missing) > 3 else "")),
+                         error=True, seconds=12)
 
-    def record_ping(self, dev, stream):
-        verdict = stream_verdict(stream)
-        if verdict is None:
-            if stream.done and not stream.killed:     # cancelled early proves nothing and says nothing
-                self.message("ping could not check %s (exit %s) - the PING column is unchanged"
-                             % (dev.name, stream.returncode), error=True, seconds=10)
-            return
-        self.results.set("ping", dev.host, verdict, time.time())
-        self.save_results()
-        self.list.status_changed(dev)
+    def ping(self, dev):
+        """ping on one device: straight into its PING column, no window (review
+        2026-12-06 cut the live ping view - it popped up when nobody wanted it)."""
+        self.start_batch([dev])
 
     def start_batch(self, devices):
-        """ping the marked devices at once, into the PING column (D35)."""
+        """ping the marked devices (or the selected one) at once, into the PING column (D35)."""
         if self.ping_running():
             self.message("A ping is already running (ESC cancels it once the search is empty)")
             return
@@ -568,7 +563,9 @@ class App(object):
             self.message("Ping not started - %d devices stay marked" % len(devices))
             return
         self.batch = BatchPing(hosts, self.cfg.ping_timeout, self.results)
-        self.message("Pinging %d marked devices - ESC cancels" % len(hosts))
+        self.batch_label = devices[0].name if len(hosts) == 1 else None
+        if self.batch_label is None:
+            self.message("Pinging %d marked devices - ESC cancels" % len(hosts))
 
     def own_device(self):
         """^N: save the address you typed in the search to your own list - or, on one of
@@ -582,7 +579,7 @@ class App(object):
         saved = dev.origin == "saved"
         # a hostname suggests its first label, an address nothing
         name = dev.name if saved else "" if dev.host.replace(".", "").isdigit() else dev.host.split(".")[0]
-        login, user, error = dev.login, dev.user or self.cfg.manual_user or self.cfg.user, None
+        login, user, error = dev.login, dev.user or self.cfg.user, None
         while True:
             choice = save_dialog(self.screen, dev.host, name, login, user, saved, error,
                                  lambda name: is_console_name(self.cfg, name))
@@ -610,6 +607,45 @@ class App(object):
             self.message("Saved %s (%s, %s) to your devices - only you see it, ^N on it changes or forgets it"
                          % (name, dev.host, how), seconds=10)
 
+    def pane_layout(self):
+        """^P: the marked devices (2+) become a saved pane layout - @name in the search
+        brings them back, Enter there opens them in tmux.  On @name with no marks: delete it."""
+        lst = self.list
+        marked = lst.marked_devices()
+        if len(marked) < 2:
+            name = lst.layout()
+            if name is None:
+                self.message("^P saves the marked devices as a layout - mark 2 or more with Tab first%s"
+                             % ("  (yours: %s)" % "  ".join("@" + n for n in lst.layouts) if lst.layouts else ""),
+                             seconds=10)
+            elif self.screen.confirm("Delete layout", "Delete the layout @%s?" % name,
+                                     detail=["  %s" % ", ".join(lst.layouts[name])[:200],
+                                             "  the devices stay where they are"]):
+                lst.forget_layout(name)
+                self.message(self.store.error or "Layout @%s deleted" % name, error=bool(self.store.error))
+            return
+        if len(marked) > MAX_PANES:
+            self.message("A layout opens one tmux pane per device - %d at most, %d are marked"
+                         % (MAX_PANES, len(marked)), error=True, seconds=10)
+            return
+        name, error = lst.layout() or "", None
+        while True:
+            name = layout_dialog(self.screen, [d.name for d in marked], name, list(lst.layouts), error)
+            if name is None:
+                self.message("Layout not saved")
+                return
+            taken = next((n for n in lst.layouts if n.lower() == name.lower()), None)
+            if taken is None or self.screen.confirm("Replace layout", "@%s exists - replace it?" % taken):
+                name = taken or name
+                break
+            error = "@%s exists - pick another name" % taken
+        lst.save_layout(name, marked)
+        if self.store.error:
+            self.message(self.store.error, error=True, seconds=10)
+            return
+        self.message("Saved layout @%s: %d devices - type @%s and Enter to open them all" % (name, len(marked), name),
+                     seconds=12)
+
     def forget_device(self, dev):
         if not self.screen.confirm("Forget saved device", "Remove %s (%s) from your devices?" % (dev.name, dev.host),
                                    detail=["  only from your own list - the device list stays as it is"]):
@@ -626,25 +662,6 @@ class App(object):
         lines = details_lines(self.screen.th, dev, self.results, self.store.recent.get(dev.key),
                               self.screen.scr.getmaxyx()[1])
         self.screen.show_text("details %s %s" % (self.screen.sym["sep"], dev.name), lines=lines)
-
-    def save_scrollback(self):
-        """Ctrl-G s: a file per tmux pane with its whole scrollback (D60).
-
-        tmux draws on the terminal's alternate screen, so PuTTY's and Tabby's own
-        scrollbars only ever hold the one screenful tmux shows - what scrolled past lives
-        in tmux's history, reachable with Ctrl-b [ and nowhere else.  Copy-mode is fine
-        for a few lines; for a config dump this writes the lot to a file instead, where
-        Ctrl-G f, the list at exit and the log cleanup treat it like any session log."""
-        paths, errors = self.panes.save_scrollback(self.cfg)
-        if not paths and not errors:
-            self.message("No open tmux pane of this TRuffle - mark 2 or more devices with Tab, then ssh",
-                         seconds=10)
-            return
-        text = "Saved the scrollback of %d pane%s to %s (Ctrl-G f: the paths)" % (
-            len(paths), "" if len(paths) == 1 else "s", short_path(self.cfg.log_dir))
-        if errors:
-            text = "%s - NOT saved: %s" % (text, "; ".join(errors[:2]))
-        self.message(text, error=bool(errors), seconds=15)
 
     def show_logs(self):
         files = logs_since(self.cfg, self.cfg.started)
@@ -667,8 +684,6 @@ class App(object):
                     self.actions.forget_logins("you asked")
                 else:
                     self.message("No password is stored")
-            elif key == "s":
-                self.save_scrollback()
             elif key == "f":
                 self.show_logs()
 
@@ -681,9 +696,6 @@ class App(object):
             rows.append((key, label, "on" if on else "off", extra))
         held = self.creds.held_names()        # it drops them all, so it names them all
         rows.append(("p", "Forget the stored logins now", "held" if held else "not held", " + ".join(held)))
-        panes = sum(len(p) for p in self.panes.panes.values())
-        rows.append(("s", "Save the tmux panes' scrollback", "%d pane%s" % (panes, "" if panes == 1 else "s")
-                     if panes else "no panes", "Ctrl-b [ scrolls in tmux"))
         written = logs_since(cfg, cfg.started)
         rows.append(("f", "Log files of this session", "%d" % len(written), "f: paths"))
         return rows

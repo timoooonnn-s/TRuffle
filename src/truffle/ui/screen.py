@@ -168,30 +168,20 @@ class Screen(object):
             if key != "RESIZE":
                 return key in ("y", "Y")
 
-    def show_text(self, title, lines=None, stream=None):
-        """Full-screen viewer of lines (strings, or [(text, attr)] segments) or of a live
-        ping.ProcStream, stopped on close."""
+    def show_text(self, title, lines):
+        """Full-screen viewer of lines (strings, or [(text, attr)] segments)."""
         scr, th, sym = self.scr, self.th, self.sym
-        offset, follow = 0, stream is not None
+        offset = 0
         try:
             while True:
                 h, w = scr.getmaxyx()
-                rows = self._text_rows(stream.snapshot() if stream else lines, w - 5)
+                rows = self._text_rows(lines, w - 5)
                 body_h = max(1, h - 5)          # top bar, rule, blank ... rule, footer
                 max_off = max(0, len(rows) - body_h)
-                if follow:
-                    offset = max_off
                 offset = max(0, min(offset, max_off))
 
                 scr.erase()
                 right, right_attr = "", None
-                if stream:
-                    if not stream.done:
-                        right, right_attr = sym["dot"] + " running", th.wait
-                    elif stream.returncode == 0:
-                        right, right_attr = sym["dot"] + " done", th.up
-                    else:
-                        right, right_attr = "%s exit %s" % (sym["dot"], stream.returncode), th.down
                 position = ""
                 if len(rows) > body_h:
                     position = "%d-%d / %d" % (offset + 1, min(len(rows), offset + body_h), len(rows))
@@ -205,27 +195,23 @@ class Screen(object):
                         x += len(text)
                 scr.refresh()
 
-                key = self.read_key(150)
+                key = self.read_key(-1)
                 if key in ("ESC", "ENTER", "q", "Q"):
                     break
                 if key == "UP":
-                    offset, follow = offset - 1, False
+                    offset -= 1
                 elif key == "DOWN":
                     offset += 1
-                    follow = stream is not None and offset >= max_off
                 elif key == "PGUP":
-                    offset, follow = offset - body_h, False
+                    offset -= body_h
                 elif key in ("PGDN", " "):
                     offset += body_h
-                    follow = stream is not None and offset >= max_off
                 elif key == "HOME":
-                    offset, follow = 0, False
+                    offset = 0
                 elif key == "END":
-                    offset, follow = max_off, stream is not None
+                    offset = max_off
         finally:
-            if stream:
-                stream.stop()
-            # full repaint: a laggy link left ping lines in the device list (D37)
+            # full repaint: a laggy link left lines in the device list (D37)
             self.scr.clear()
 
     def _text_rows(self, content, width):
@@ -234,6 +220,6 @@ class Screen(object):
             if isinstance(line, list):
                 rows.append(line)
                 continue
-            attr = th.info if line.startswith("$ ") else th.hint if line.startswith("[finished") else th.text
+            attr = th.text
             rows += [[(part, attr)] for part in wrap_lines([line], width)]
         return rows

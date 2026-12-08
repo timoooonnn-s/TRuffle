@@ -40,23 +40,21 @@ class TestCheck(TempDir):
         os.utime(data, (when, when))
         return self.check(self.write("c.conf", "[truffle]\ndata = %s\n%s" % (data, extra)))
 
-    def test_the_age_of_the_device_list_is_reported_and_gates_the_exit_code(self):
-        """The list is an export somebody runs by hand; when that stops, the list still
-        looks correct.  --check says when it was written, and a stale one is a warning so
-        a cron check can gate on it."""
+    def test_the_age_of_the_device_list_is_information_not_a_warning(self):
+        """The stale-list warning was cut (review 2026-12-06): --check still says when the
+        list was written, but an old one no longer changes the exit code."""
         code, out = self.aged_check(2)
         self.assertEqual(code, 0)
         self.assertIn("(2 days ago)", out)
-        self.assertNotIn("OLDER", out)
-        code, out = self.aged_check(43)
-        self.assertEqual(code, 1)
-        self.assertIn("43 days ago - OLDER than data_max_age_days = 30", out)
-
-    def test_the_age_check_can_be_switched_off(self):
-        code, out = self.aged_check(400, "data_max_age_days = 0\n")
+        code, out = self.aged_check(400)
         self.assertEqual(code, 0)
-        self.assertIn("not checked: data_max_age_days = 0", out)
-        self.assertIn("400 days ago", out)          # still printed, never silently dropped
+        self.assertIn("400 days ago", out)
+        self.assertNotIn("OLDER", out)
+
+    def test_a_retired_option_is_named_but_does_not_fail_the_check(self):
+        code, out = self.aged_check(2, "data_max_age_days = 30\n")
+        self.assertEqual(code, 0)
+        self.assertIn("data_max_age_days is no longer an option", out)
 
     def test_a_missing_list_has_no_age_line(self):
         path = self.write("c.conf", "[truffle]\ndata = %s/nope.csv\n" % self.tmp)

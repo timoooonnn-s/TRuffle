@@ -9,7 +9,7 @@ import sys
 import time
 
 from . import LAUNCHER
-from .logs import log_header, open_log_file, session_log_path
+from .logs import log_header, session_log_path
 from .terminal import terminal_size
 
 MAX_PANES = 9
@@ -20,26 +20,13 @@ PANE_ENV = ("HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMUX_TMPDIR
             "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
 
 
-def tmux_run(*args, strip=True):
-    """Run a tmux command.  Returns its stripped output; raises RuntimeError on failure.
-    strip=False keeps the output exactly as tmux wrote it - for a pane's scrollback,
-    where the indentation of the first line is part of the text."""
+def tmux_run(*args):
+    """Run a tmux command.  Returns its stripped output; raises RuntimeError on failure."""
     proc = subprocess.run(["tmux"] + list(args), stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip() or "tmux failed")
-    out = proc.stdout.decode("utf-8", "replace")
-    return out.strip() if strip else out
-
-
-def capture_pane(pane):
-    """One pane's WHOLE scrollback as text, history included (D60).
-
-    tmux owns that history: it draws on the terminal's alternate screen, so PuTTY's or
-    Tabby's own scrollbar only ever holds the one screenful tmux is showing and cannot
-    reach what scrolled past.  Inside tmux that is copy-mode's job (Ctrl-b [), which is
-    fine for a few lines and hopeless for a config dump - hence this."""
-    return tmux_run("capture-pane", "-p", "-J", "-S", "-", "-t", pane, strip=False)
+    return proc.stdout.decode("utf-8", "replace").strip()
 
 
 def tmux_try(*args):
@@ -93,6 +80,69 @@ def enter_session(session):
     except (OSError, subprocess.SubprocessError) as e:
         return "cannot run tmux: %s" % e
     return "" if code == 0 else "tmux attach ended with code %d" % code
+
+
+SYNC_OPTION = "@truffle-sync"            # session option: turn sync on once all panes are in
+READY_OPTION = "@truffle-in-"            # + pane number: that pane is logged in (or gave up)
+SYNC_KEY = "S"                           # Ctrl-b S toggles sync - bound only if it is free
+
+
+def tmux_output(*args):
+    """A tmux command's output, or None when it failed (an unset option, an old tmux)."""
+    try:
+        return tmux_run(*args)
+    except TMUX_ERRORS:
+        return None
+
+
+def bind_sync_key():
+    """Bind Ctrl-b S to toggle synchronized panes, unless your tmux already uses S.  Key
+    bindings belong to the whole tmux server, so an existing one is never replaced.
+    Returns the key text for the status bar."""
+    keys = tmux_output("list-keys", "-T", "prefix") or ""
+    bound = [line.split() for line in keys.splitlines()]
+    mine = next((words for words in bound if words[3:4] == [SYNC_KEY]), None)
+    if mine is None:
+        # an escaped ";" stays inside the binding - a bare one would end bind-key right there
+        tmux_try("bind-key", "-T", "prefix", SYNC_KEY, "set-window-option", "synchronize-panes", "\\;",
+                 "display-message", "sync #{?pane_synchronized,ON - typing goes to all panes,off}")
+        return "Ctrl-b %s" % SYNC_KEY
+    if "synchronize-panes" in mine:
+        return "Ctrl-b %s" % SYNC_KEY            # ours, from an earlier session
+    return "Ctrl-b :setw synchronize-panes"
+
+
+def pane_logged_in(pane):
+    """A pane is in (or has given up): mark it, and turn sync on when it was the last one.
+    Runs in the pane's own TRuffle (--pane), so no state of the main window is needed."""
+    if not pane:
+        return
+    session = tmux_output("display-message", "-p", "-t", pane, "#{session_name}")
+    if session:
+        tmux_try("set-option", "-t", session_target(session), READY_OPTION + pane.lstrip("%"), "1")
+        sync_when_all_in(session)
+
+
+def session_target(session):
+    """-t for an option or a window of exactly this session.  "=name" alone is refused
+    by set-option / show-options on tmux 3.x (they want a pane); "=name:" is one."""
+    return "=%s:" % session
+
+
+def sync_when_all_in(session):
+    """Turn synchronize-panes on when the session wants it and every pane in it is in.
+    Each pane and TRuffle itself call this; it does it once - whoever sees the last pane."""
+    target = session_target(session)
+    if tmux_output("show-options", "-v", "-t", target, SYNC_OPTION) != "on":
+        return
+    panes = (tmux_output("list-panes", "-s", "-t", target, "-F", "#{pane_id}") or "").split()
+    shown = tmux_output("show-options", "-t", target) or ""
+    ready = set(line.split()[0][len(READY_OPTION):] for line in shown.splitlines()
+                if line.startswith(READY_OPTION))
+    if panes and all(p.lstrip("%") in ready for p in panes):
+        tmux_try("set-option", "-u", "-t", target, SYNC_OPTION)      # once: Ctrl-b S stays yours
+        tmux_try("set-window-option", "-t", target, "synchronize-panes", "on")
+        tmux_try("display-message", "-t", target, "All panes logged in - sync ON: typing goes to all of them")
 
 
 def format_text(text):
@@ -225,24 +275,27 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", local_us
         # detach-on-destroy the last pane logging out would drop the whole client instead
         # of leaving the client where it was.
         tmux_try("set-option", "-t", session, "detach-on-destroy", "off")
-    if cfg.tmux_mouse != "keep":
-        # "yes": the wheel scrolls a pane's history - but tmux takes the mouse, so
-        # selecting text with it needs Shift held (D29 removed TRuffle's own mouse support
-        # for exactly that cost).  "no" sets it OFF rather than leaving it alone: a
-        # ~/.tmux.conf with `set -g mouse on` is inherited by this session, so "not yes"
-        # would not mean off.  Default "keep" never touches it (truffle.conf: tmux_mouse).
-        tmux_try("set-option", "-t", session, "mouse",
-                 "on" if cfg.tmux_mouse == "yes" else "off")
-    tmux_try("set-window-option", "-t", session, "synchronize-panes", "off")   # never type into all
+    # Synchronized panes (review 2026-12-06: "the first thing I always do").  Off until
+    # every pane is logged in: typing while a pane still waits at its password prompt
+    # would go in AS the password - into nine panes at once, nine refused logins on one
+    # RADIUS account.  Each pane says when it is in (pane_logged_in); the last one turns
+    # sync on.  Never with a console pane: a terminal-server line has a login of its own.
+    consoles = any(t.console for t in targets)
+    tmux_try("set-window-option", "-t", session, "synchronize-panes", "off")
+    sync_key = bind_sync_key()
+    if not consoles and len(targets) > 1:
+        tmux_try("set-option", "-t", session_target(session), SYNC_OPTION, "on")
+        sync_when_all_in(session)            # every pane may be in already
     tmux_try("set-window-option", "-t", session, "pane-border-status", "top")
     tmux_try("set-window-option", "-t", session, "pane-border-format", " #{pane_title} ")
     tmux_try("set-option", "-t", session, "status-left", "[TRuffle]  ")
-    consoles = any(t.console for t in targets)
+    # status-right is a tmux format: the SYNC marker follows the window option live, also
+    # when you switch it yourself.
     tmux_try("set-option", "-t", session, "status-right",
-             " %s = back to TRuffle   Ctrl-b o = next pane   Ctrl-b [ = scroll/copy   "
-             "exit = leave one device " % back_key()
-             + ("  console: log out, then Ctrl-Q " if consoles else ""))
-    tmux_try("set-option", "-t", session, "status-right-length", "150" if consoles else "110")
+             "#{?pane_synchronized,#[reverse] SYNC: typing goes to ALL panes #[noreverse]  ,}"
+             " %s = back to TRuffle   %s = sync on/off   Ctrl-b o = next pane   Ctrl-b [ = scroll/copy "
+             % (back_key(), sync_key) + ("  console: log out, then Ctrl-Q " if consoles else ""))
+    tmux_try("set-option", "-t", session, "status-right-length", "190")
     return session, panes
 
 
@@ -310,33 +363,6 @@ class PaneSessions(object):
                     return changed, error, others
                 changed += 1
         return changed, None, others
-
-    def save_scrollback(self, cfg):
-        """Ctrl-G s: one file per pane of OUR sessions with its whole scrollback (D60).
-        Returns (paths written, error texts).  The files are named and placed like session
-        logs, so Ctrl-G f, the list at exit and the log cleanup all pick them up without
-        knowing about them."""
-        self.refresh()
-        paths, errors = [], []
-        for session in self.mine:
-            for pane, (target, user) in sorted(self.panes.get(session, {}).items()):
-                try:
-                    text = capture_pane(pane)
-                except TMUX_ERRORS as e:
-                    errors.append("%s (%s)" % (target.name, e))
-                    continue
-                try:
-                    path = session_log_path(cfg, target.name + "_scrollback", target.dev.host)
-                    with open_log_file(path) as f:
-                        f.write(log_header(target.name, target.dev.host, user).encode("utf-8"))
-                        f.write(text.encode("utf-8"))
-                        if not text.endswith("\n"):
-                            f.write(b"\n")
-                except OSError as e:
-                    errors.append("%s (%s)" % (target.name, e.strerror or e))
-                    continue
-                paths.append(path)
-        return paths, errors
 
     def close(self, sessions):
         """Kill them - you closed them, so they are not reported as "ended"."""

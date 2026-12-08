@@ -551,14 +551,14 @@ class WrapperFallbackTest(PtyTest):
         self.assertIn("-o", plain)
         self.assertIn("KexAlgorithms=+x", plain)
 
-    def flow(self, fallback, answer=b"y", exit_code=127, last_line=None):
+    def flow(self, exit_code=127, last_line=None):
         """ssh_flow with run_session stubbed: what it DECIDES, without a connection.
         Returns (the argv of every attempt, the notes written, the last result)."""
         from support import args
         from truffle import config
         conf = os.path.join(self.home, "s.conf")
         with open(conf, "w") as f:
-            f.write('[truffle]\nssh_command = "ct ssh"\nssh_fallback = %s\n' % fallback)
+            f.write('[truffle]\nssh_command = "ct ssh"\n')
         cfg = config.load_config(args(config=conf))
         tries, said = [], []
 
@@ -577,8 +577,7 @@ class WrapperFallbackTest(PtyTest):
                 said.extend(lines)
 
             def ask(self, *lines):
-                said.extend(lines)
-                return answer
+                raise AssertionError("the fallback asks nothing any more: %r" % (lines,))
 
         old = connect.run_session
         connect.run_session = fake_run_session
@@ -589,8 +588,8 @@ class WrapperFallbackTest(PtyTest):
             connect.run_session = old
         return tries, said, result
 
-    def test_ask_then_yes_connects_with_plain_ssh(self):
-        tries, said, result = self.flow("ask", answer=b"y")
+    def test_a_wrapper_that_cannot_run_connects_with_plain_ssh_without_asking(self):
+        tries, said, result = self.flow()
         self.assertEqual(len(tries), 2)
         self.assertEqual(tries[0][:2], ["ct", "ssh"])
         self.assertEqual(tries[1][0], "ssh")
@@ -598,28 +597,10 @@ class WrapperFallbackTest(PtyTest):
         self.assertEqual(connect.attempt_outcome(result),
                          ("ok", "connected with plain ssh - ct could not be run"))
 
-    def test_ask_then_no_leaves_it_alone(self):
-        tries, said, result = self.flow("ask", answer=b"n")
-        self.assertEqual(len(tries), 1)                      # never ran anything else
-        self.assertEqual(connect.attempt_outcome(result)[0], "failed")
-
-    def test_yes_does_not_ask(self):
-        tries, said, _ = self.flow("yes")
-        self.assertEqual(len(tries), 2)
-        self.assertTrue(any("connecting with plain ssh" in line for line in said), said)
-        self.assertFalse(any("[y/N]" in line for line in said), said)
-
-    def test_no_never_falls_back(self):
-        tries, _, result = self.flow("no")
+    def test_a_failed_connection_is_never_retried(self):
+        """The fallback must not turn a refused password into a second attempt."""
+        tries, _, _ = self.flow(exit_code=255, last_line="Permission denied (publickey,keyboard-interactive).")
         self.assertEqual(len(tries), 1)
-        self.assertEqual(connect.attempt_outcome(result)[0], "failed")
-
-    def test_a_failed_connection_is_never_retried_whatever_the_setting(self):
-        """ssh_fallback = yes must not turn a refused password into a second attempt."""
-        for fallback in ("ask", "yes"):
-            tries, _, _ = self.flow(fallback, exit_code=255,
-                                    last_line="Permission denied (publickey,keyboard-interactive).")
-            self.assertEqual(len(tries), 1, fallback)
 
 
 if __name__ == "__main__":

@@ -1,17 +1,13 @@
-"""ping: one device with live output, or the marked ones at once into the PING column."""
+"""ping: the selected device, or the marked ones at once, into the PING column.  There is
+no live ping window any more (review 2026-12-06: it popped up when nobody wanted it)."""
 
-import codecs
 import os
-import pty
 import re
-import shlex
-import signal
 import subprocess
 import sys
 import threading
 import time
 
-from .inventory import CONTROL_CHARS
 from .results import CHECKED_STATES, PING_DOWN, PING_UP, WAIT
 from .terminal import which
 
@@ -111,6 +107,14 @@ class BatchPing(object):
             text += ", %d could not be pinged (ping failed - try one with live output)" % self.counts[None]
         return text
 
+    def single_text(self):
+        """The outcome of a one-device ping, as one word or a short reason."""
+        if self.counts.get(PING_UP):
+            return "up"
+        if self.counts.get(PING_DOWN):
+            return "down"
+        return "could not be pinged - the PING column is unchanged"
+
     def _restore(self, host):
         states = self.results.states["ping"]
         if states.get(host) == WAIT:
@@ -124,80 +128,3 @@ class BatchPing(object):
             self.cancelled = True
             for host in self.hosts[self._next:]:
                 self._restore(host)
-
-
-class ProcStream(object):
-    """Runs a command in a pseudo-terminal (so its output is line buffered)
-    and collects the output lines in a background thread."""
-
-    def __init__(self, argv, env=None):
-        self.lines = ["$ " + " ".join(shlex.quote(a) for a in argv), ""]
-        self.partial = ""
-        self.done = False
-        self.returncode = None
-        self.killed = False          # WE stopped it (ESC), so its exit code means nothing
-        self.proc = None
-        self._lock = threading.Lock()
-        master = slave = None
-        try:
-            master, slave = pty.openpty()
-            self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave,
-                                         start_new_session=True, env=env)
-        except OSError as e:
-            for fd in (master, slave):
-                if fd is not None:
-                    os.close(fd)
-            self.lines.append("cannot run %s: %s" % (argv[0], e.strerror or e))
-            self.returncode, self.done = 127, True
-            return
-        os.close(slave)
-        self._master = master
-        threading.Thread(target=self._reader, daemon=True).start()
-
-    def _reader(self):
-        decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        while True:
-            try:
-                data = os.read(self._master, 4096)
-            except OSError:
-                break                # Linux: EIO once the child has closed its side
-            if not data:
-                break
-            self._feed(decoder.decode(data))
-        os.close(self._master)
-        rc = self.proc.wait()
-        with self._lock:
-            if self.partial:
-                self.lines.append(self.partial)
-                self.partial = ""
-            self.lines += ["", "[finished, exit code %d]" % rc]
-            self.returncode = rc
-            self.done = True
-
-    def _feed(self, text):
-        with self._lock:
-            parts = (self.partial + text.replace("\r\n", "\n")).split("\n")
-            self.partial = parts.pop()
-            for line in parts:
-                # keep only what a terminal would show after a carriage return
-                self.lines.append(CONTROL_CHARS.sub(" ", line.split("\r")[-1]).rstrip())
-
-    def snapshot(self):
-        with self._lock:
-            return self.lines + ([self.partial] if self.partial else [])
-
-    def stop(self):
-        if self.proc is not None and self.proc.poll() is None:
-            self.killed = True
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(self.proc.pid, sig)
-                    self.proc.wait(timeout=1)
-                    break
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-
-
-def stream_verdict(stream):
-    """The verdict of a live ping once its window was closed."""
-    return ping_verdict(ping_replied("\n".join(stream.snapshot())), stream.returncode, stream.killed)

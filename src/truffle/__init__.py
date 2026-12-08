@@ -6,7 +6,7 @@ How the package is cut, from the bottom up - a module only imports the ones abov
 
     config        truffle.conf -> Config
     inventory     the device list (CSV) -> Device
-    search        the search language            sorting      column sort
+    search        the search language
     results       PING / SSH results in memory   state        the per-user files (locked)
     credentials   the password and how long it is kept
     terminal      the plain terminal outside curses

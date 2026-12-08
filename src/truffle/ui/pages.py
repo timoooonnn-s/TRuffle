@@ -25,7 +25,7 @@ def written_text(cfg):
     return ", written %s - %s" % (time.strftime("%Y-%m-%d", time.localtime(written)), days_ago(days))
 
 
-def help_sections(cfg, ncols, switches):
+def help_sections(cfg, switches):
     """The help page as plain data, so it renders and tests the same: ("section", title)
     and ("item", key, text).  Short on purpose - the README explains."""
     lifetime = ("%s after you typed it, or when you quit" % minutes_text(cfg.password_lifetime)
@@ -35,25 +35,27 @@ def help_sections(cfg, ncols, switches):
         ("item", "Up Down PgUp PgDn Home End", "select a device"),
         ("item", "Left Right  Enter", "choose a command, run it"),
         ("item", "type  Backspace ^W ^U", "search; delete a character / word / all"),
-        ("item", "ESC", "clear step by step: search, running ping, marks, sort"),
+        ("item", "ESC", "clear step by step: search, running ping, marks"),
         ("item", "Tab  Shift-Tab", "mark / unmark for several at once (kept across searches)"),
-        ("item", "F1..F%d" % ncols, "sort by column: up, down, off"),
         ("item", "^A", "mark all devices of this search (again: unmark them)"),
+        ("item", "^P", "save the marked devices as a layout (on @name alone: delete it)"),
         ("item", "^E", "export this search with its results to a CSV in your home folder"),
         ("item", "^G  ^R  ^L  ^C", "settings, reload list, redraw, quit"),
         ("section", "Search"),
-        ("item", "bc01", "letters may skip only at - . _ / : @ (ber-core-01)"),
+        ("item", "ab12s34  ab 12 s34", "each piece starts a part of the name (ab-12-s34-w4)"),
+        ("item", "~34", "loose: a piece may also sit inside a part (s34)"),
         ("item", "'10.1.2  *-l1  w3|w4", "exact text; pattern over a whole column; either"),
         ("item", "type:core  location:", "a CSV column contains / is empty"),
         ("item", "-test  -type:edge", "exclude"),
         ("item", "ping:down  ssh:failed", "results: up down wait / ok failed, or none"),
         ("item", "is:recent  is:marked", "connected to (newest first), marked"),
+        ("item", "@name", "a saved layout - Enter (ssh) opens all its devices in tmux"),
         ("item", "10.1.2.3  admin@sw1.lab.net", "not in the list: the top row connects to it, ^N saves it"),
         ("item", "is:saved", "your own devices (* in front); ^N: login radius / local / manual"),
         ("section", "Commands"),
         ("item", "ssh", "connect; with 2+ marked: one tmux pane each (max %d)" % MAX_PANES),
         ("item", "", "the password is kept in memory only, forgotten %s" % lifetime),
-        ("item", "ping", "live ping; with 2+ marked: all at once into the PING column"),
+        ("item", "ping", "into the PING column; with 2+ marked: all at once"),
         ("item", "details", "every field, and why the last ssh failed"),
         ("item", "help", "this page"),
         ("item", "exit", "quit and forget the credentials"),
@@ -61,7 +63,8 @@ def help_sections(cfg, ncols, switches):
         ("section", "tmux (%s)" % ("on" if cfg.tmux else "off: tmux = yes in truffle.conf")),
         ("item", "%s  ^T  ^K" % back_key(), "back here, back into tmux, close the sessions"),
         ("item", "Ctrl-b [", "scroll back / copy in a pane - tmux keeps that history, not PuTTY"),
-        ("item", "^G l  ^G s", "session log on/off (panes too); the panes' scrollback to files"),
+        ("item", "Ctrl-b S", "sync on/off: typing goes to all panes - on by itself once all are logged in"),
+        ("item", "^G l  ^G f", "session log on/off (panes too); this session's log files"),
         ("section", "Terminal servers (%s)" % (", ".join(cfg.console_hosts) or "off")),
         ("item", "Enter (ssh)", "asks the lines (12 = port %d; several: 3 7 12 = one tmux pane each)"
                                 % (cfg.console_port_base + 12)),
@@ -76,10 +79,10 @@ def help_sections(cfg, ncols, switches):
     ]
 
 
-def help_lines(th, cfg, ncols, switches):
+def help_lines(th, cfg, switches):
     lines = [[(b, getattr(th, "banner%d" % (i + 1)))] for i, b in enumerate(BANNER)]
     lines += [[], [(TITLE, th.brand), ("   v" + VERSION, th.hint)], []]
-    for entry in help_sections(cfg, ncols, switches):
+    for entry in help_sections(cfg, switches):
         if entry[0] == "section":
             lines += [[], [(entry[1].upper(), th.head)]]
         else:
@@ -134,6 +137,5 @@ def log_lines(th, cfg, files):
                ("  (%s)" % ("on" if cfg.debug else "off - Ctrl-G d"), th.hint)],
               [("Old logs     ", th.hint), (keep_text(cfg), th.text)],
               [],
-              "TRuffle prints this list with the full paths when it exits.",
-              "From any shell: truffle --logs"]
+              "TRuffle prints this list with the full paths when it exits."]
     return lines

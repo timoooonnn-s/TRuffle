@@ -20,15 +20,16 @@ class TestConfig(TempDir):
         self.assertEqual(cfg.log_dir, os.path.join(self.tmp, "site", "logs"))
         self.assertEqual(cfg.state_dir, os.path.join(self.tmp, "site", "st"))
 
-    def test_the_age_the_device_list_may_reach(self):
-        self.assertEqual(config.load_config(args()).data_max_age_days, config.DATA_MAX_AGE_DAYS)
-        self.assertEqual(config.DATA_MAX_AGE_DAYS, 30)
-        conf = self.write("c.conf", "[truffle]\ndata_max_age_days = 0\n")      # switched off
-        self.assertEqual(config.load_config(args(config=conf)).data_max_age_days, 0)
-        for bad in ("-1", "3651", "soon"):
-            conf = self.write("bad.conf", "[truffle]\ndata_max_age_days = %s\n" % bad)
-            with self.assertRaises(config.ConfigError, msg=bad):
-                config.load_config(args(config=conf))
+    def test_a_retired_option_is_ignored_and_named_not_refused(self):
+        """The config review (2026-12-06) took options out.  An existing truffle.conf that
+        still sets one must keep starting TRuffle - --check names the line to delete."""
+        conf = self.write("old.conf", "[truffle]\ndata_max_age_days = 30\ntmux_mouse = yes\n"
+                                      "ssh_fallback = no\nconnect_timeout = 99\n")
+        cfg = config.load_config(args(config=conf))
+        self.assertEqual(cfg.retired, ["%s: %s" % (conf, k) for k in
+                                       ("data_max_age_days", "tmux_mouse", "ssh_fallback", "connect_timeout")])
+        self.assertEqual(cfg.connect_timeout, 10)          # the fixed value, not the old setting
+        self.assertEqual(config.load_config(args()).retired, [])
 
     def test_the_logs_follow_the_state_folder(self):
         """log_dir was hard-coded to ~/.local/state/truffle/logs: XDG_STATE_HOME or
@@ -65,12 +66,11 @@ class TestConfig(TempDir):
         self.assertEqual(cfg.columns, [("Name", "Name"), ("location", "Where")])
         self.assertTrue(cfg.session_log)
         self.assertEqual(cfg.user, "netadmin")
-        self.assertEqual(cfg.manual_user, "")          # the save window then offers `user` (D56)
 
     def test_unknown_option_and_bad_values(self):
         for body in ("[truffle]\ndatta = x\n", "[truffle]\nping_rate = lots\n",
                      "[truffle]\nsession_log = maybe\n", "[other]\n", "[truffle]\nuser = -oProxyCommand=x\n",
-                     "[truffle]\nmanual_user = -lroot\n"):
+                     "[truffle]\nlog_max_mb = lots\n", "[truffle]\nlog_max_mb = -1\n"):
             conf = self.write("bad.conf", body)
             with self.assertRaises(config.ConfigError, msg=body):
                 config.load_config(args(config=conf))
@@ -108,45 +108,6 @@ class TestSshCommand(TempDir):
         self.assertEqual(self.cfg("ssh_options =").ssh_options, [])
         with self.assertRaises(config.ConfigError):
             self.cfg('ssh_command = "ct ssh')                           # an unclosed quote is an error
-
-
-class TestSshFallback(TempDir):
-    """D61: plain ssh when `ssh_command` cannot be run at all."""
-
-    def test_three_values_with_ask_as_the_default(self):
-        self.assertEqual(config.load_config(args()).ssh_fallback, "ask")
-        for body, want in (("ssh_fallback = yes\n", "yes"), ("ssh_fallback = on\n", "yes"),
-                           ("ssh_fallback = no\n", "no"), ("ssh_fallback = off\n", "no"),
-                           ("ssh_fallback = ask\n", "ask"), ("", "ask")):
-            cfg = config.load_config(args(config=self.write("f.conf", "[truffle]\n" + body)))
-            self.assertEqual(cfg.ssh_fallback, want, body)
-        with self.assertRaises(config.ConfigError):
-            config.load_config(args(config=self.write("f.conf", "[truffle]\nssh_fallback = maybe\n")))
-
-
-class TestTmuxPanes(TempDir):
-    """The two options that decide what a pane keeps and who owns the mouse."""
-
-    def test_the_mouse_has_three_values_so_no_can_mean_off(self):
-        # The user's own ~/.tmux.conf may say `set -g mouse on`, and TRuffle's sessions
-        # inherit it: a yes/no option could not express "off", only "do not turn it on".
-        self.assertEqual(config.load_config(args()).tmux_mouse, "keep")
-        for body, want in (("tmux_mouse = yes\n", "yes"), ("tmux_mouse = on\n", "yes"),
-                           ("tmux_mouse = no\n", "no"), ("tmux_mouse = off\n", "no"),
-                           ("tmux_mouse = keep\n", "keep"), ("", "keep")):
-            cfg = config.load_config(args(config=self.write("m.conf", "[truffle]\n" + body)))
-            self.assertEqual(cfg.tmux_mouse, want, body)
-        with self.assertRaises(config.ConfigError):
-            config.load_config(args(config=self.write("m.conf", "[truffle]\ntmux_mouse = maybe\n")))
-
-    def test_the_scrollback_each_pane_keeps(self):
-        self.assertEqual(config.load_config(args()).tmux_history, 20000)
-        cfg = config.load_config(args(config=self.write("h.conf", "[truffle]\ntmux_history = 0\n")))
-        self.assertEqual(cfg.tmux_history, 0)          # 0 = leave tmux's own setting alone
-        for bad in ("lots", "-1", "999999"):
-            with self.assertRaises(config.ConfigError, msg=bad):
-                config.load_config(args(config=self.write("h.conf",
-                                                          "[truffle]\ntmux_history = %s\n" % bad)))
 
 
 class TestCharset(TempDir):

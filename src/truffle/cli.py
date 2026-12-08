@@ -1,4 +1,4 @@
-"""The command line: `truffle`, `truffle --check`, `truffle --logs`, and the two internal
+"""The command line: `truffle`, `truffle --check` (it also says where the logs are), and the two internal
 entry points tmux starts (--pane, --log-sink)."""
 
 import argparse
@@ -15,7 +15,7 @@ from .console import is_console_server
 from .credentials import minutes_text
 from .export import exports_since
 from .inventory import DEVICE_LOGINS, DataError, build_devices, data_age, data_issues, days_ago, read_table
-from .logs import keep_text, list_logs, log_sink, logs_since
+from .logs import keep_text, log_sink, logs_since
 from .pane import pane_main
 from .session import not_plain_ssh, raw_mode_visible
 from .state import CONSOLE_MODES, SERVER_MODES
@@ -25,17 +25,13 @@ from .ui.app import App
 
 
 def data_age_line(cfg):
-    """("list written : ...", stale) for --check, or (None, False) when there is no file."""
+    """"list written : ..." for --check, or None when there is no file.  Information only:
+    the stale-list warning was cut in the review of 2026-12-06."""
     days, written = data_age(cfg.data)
     if days is None:
-        return None, False
+        return None
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(written))
-    if not cfg.data_max_age_days:
-        return "list written : %s  (%s, not checked: data_max_age_days = 0)" % (when, days_ago(days)), False
-    if days > cfg.data_max_age_days:
-        return ("list written : %s  (%s - OLDER than data_max_age_days = %d; has the export run?)"
-                % (when, days_ago(days), cfg.data_max_age_days)), True
-    return "list written : %s  (%s)" % (when, days_ago(days)), False
+    return "list written : %s  (%s)" % (when, days_ago(days))
 
 
 def check(cfg):
@@ -44,8 +40,10 @@ def check(cfg):
     ok, no_warnings = True, True
     print("%s v%s  %s" % (TITLE, VERSION, CREDIT))
     print("config files : %s" % (", ".join(cfg.files) or "none (defaults)"))
+    for retired in cfg.retired:
+        print("  note: %s is no longer an option - ignored, delete the line" % retired)
     print("device list  : %s" % cfg.data)
-    line, stale = data_age_line(cfg)
+    line = data_age_line(cfg)
     if line:
         print(line)
     try:
@@ -76,14 +74,11 @@ def check(cfg):
         print("  ERROR: %s" % e)
         ok = False
     ssh_path, plain = which(cfg.ssh_command[0]), which("ssh")
-    if (ssh_path is None and not_plain_ssh(cfg.ssh_command) and plain is not None
-            and cfg.ssh_fallback != "no"):
+    if ssh_path is None and not_plain_ssh(cfg.ssh_command) and plain is not None:
         # The configured command is missing, but the plain ssh TRuffle falls back to is
         # there: a WARNING, not "cannot run".  Every login still works, without the
-        # wrapper - for chromaterm that means without the colours (D61).  `ssh_fallback =
-        # no` turns it back into an error, because then nothing would connect.
-        print("ssh          : %s NOT FOUND - %s instead%s" % (
-            cfg.ssh_command[0], plain, ", after asking" if cfg.ssh_fallback == "ask" else ""))
+        # wrapper - for chromaterm that means without the colours (D61).
+        print("ssh          : %s NOT FOUND - %s instead" % (cfg.ssh_command[0], plain))
         no_warnings = False
     else:
         print("%-13s: %s" % ("ssh", ssh_path or "NOT FOUND"))
@@ -107,7 +102,7 @@ def check(cfg):
                                  else "in memory only; forgotten when you quit (password_lifetime = 0)"))
     if not ok:
         return 2
-    return 0 if no_warnings and not stale else 1
+    return 0 if no_warnings else 1
 
 
 def parse_args(argv):
@@ -121,8 +116,6 @@ def parse_args(argv):
                              "directory (truffle --check prints the path)")
     parser.add_argument("--ascii", action="store_true", help="plain ASCII screen (if lines/symbols look garbled)")
     parser.add_argument("--check", action="store_true", help="check config and device list, then exit")
-    parser.add_argument("--logs", action="store_true",
-                        help="show where the log files are and the newest ones, then exit")
     parser.add_argument("--pane", nargs=4, metavar=("SOCKET", "TICKET", "HOST", "NAME"),
                         help=argparse.SUPPRESS)        # internal: one device inside a tmux pane
     parser.add_argument("--pane-console", nargs=2, metavar=("LINE", "LOGIN"),
@@ -180,8 +173,6 @@ def main(argv=None):
         return 2
     if args.check:
         return check(cfg)
-    if args.logs:
-        return list_logs(cfg)
     harden_process()                              # before the password can ever be in memory
     try:
         locale.setlocale(locale.LC_ALL, "")

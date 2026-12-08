@@ -14,6 +14,7 @@ from .session import EscapeStripper
 # What session_log_path names a file - the only files the cleanup ever deletes.
 SESSION_LOG_NAME = re.compile(r"^[0-9]{8}-[0-9]{6}_[A-Za-z0-9_.-]+\.log$")
 DEBUG_LOG_MAX = 1 << 20      # debug.log is support data: over 1 MB it moves to debug.log.1
+LIVE_LOG_SECONDS = 3600      # the size cleanup never deletes a log written to this recently
 
 
 def session_log_path(cfg, name, host):
@@ -115,38 +116,63 @@ def rotate_debug_log(path, limit=DEBUG_LOG_MAX):
 
 
 def prune_logs(cfg, now=None):
-    """Delete the session logs nobody has written to for log_keep_days (D50; 0 = never).
+    """Keep the log folder from flooding the disk, at every start (D50, review 2026-12-06):
+
+    1. session logs nobody has written to for log_keep_days go (0 = no age limit);
+    2. then, while the rest is over log_max_mb in all, the oldest go (0 = no size limit) -
+       but never one written in the last LIVE_LOG_SECONDS: a running tmux pane may still
+       be writing it.
+
     Only files named like a session log, directly in log_dir, plain files (a symlink is left
-    alone); a log a running tmux pane still writes is fresh and stays.  A log you want to
-    keep goes out of the folder.  Returns (deleted, error text or None)."""
-    if not cfg.log_keep_days:
+    alone).  A log you want to keep goes out of the folder.  Returns (deleted, error or None)."""
+    if not cfg.log_keep_days and not cfg.log_max_mb:
         return 0, None
-    cutoff = (time.time() if now is None else now) - cfg.log_keep_days * 86400
+    now = time.time() if now is None else now
     try:
         names = os.listdir(cfg.log_dir)
     except FileNotFoundError:
         return 0, None
     except OSError as e:
         return 0, "cannot clean up %s: %s" % (cfg.log_dir, e.strerror or e)
-    deleted, error = 0, None
+    files, error = [], None                      # (mtime, size, path) of every session log
     for name in names:
         if not SESSION_LOG_NAME.match(name):
             continue
         path = os.path.join(cfg.log_dir, name)
         try:
             st = os.lstat(path)
-            if stat.S_ISREG(st.st_mode) and st.st_mtime < cutoff:
-                os.unlink(path)
-                deleted += 1
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            files.append((st.st_mtime, st.st_size, path))
+    files.sort()                                 # oldest first
+    cutoff = now - cfg.log_keep_days * 86400 if cfg.log_keep_days else None
+    total = sum(size for _, size, _ in files)
+    limit = cfg.log_max_mb * (1 << 20)
+    deleted = 0
+    for mtime, size, path in files:
+        too_old = cutoff is not None and mtime < cutoff
+        too_big = bool(limit) and total > limit and mtime < now - LIVE_LOG_SECONDS
+        if not (too_old or too_big):
+            continue
+        try:
+            os.unlink(path)
         except OSError as e:
             error = "cannot delete the old log %s: %s" % (path, e.strerror or e)
+            continue
+        deleted += 1
+        total -= size
     return deleted, error
 
 
 def keep_text(cfg):
-    if not cfg.log_keep_days:
-        return "kept forever (log_keep_days = 0)"
-    return "deleted after %s without a change (log_keep_days)" % days_text(cfg.log_keep_days)
+    """How the cleanup treats old logs, for --check and the log page."""
+    parts = []
+    if cfg.log_keep_days:
+        parts.append("deleted after %s without a change (log_keep_days)" % days_text(cfg.log_keep_days))
+    if cfg.log_max_mb:
+        parts.append("the oldest go once all of them pass %d MB (log_max_mb)" % cfg.log_max_mb)
+    return "; ".join(parts) if parts else "kept forever (log_keep_days = 0, log_max_mb = 0)"
 
 
 def log_note(result):
@@ -172,18 +198,3 @@ def logs_since(cfg, since):
         if mtime >= since:
             found.append((mtime, path))
     return [path for _, path in sorted(found)]
-
-
-def list_logs(cfg, newest=10):
-    """truffle --logs: where the logs are, and the newest ones - from any shell."""
-    print("session logs : %s  (%s)" % (cfg.log_dir, "on" if cfg.session_log else "off unless --log / Ctrl-G l"))
-    print("debug log    : %s" % cfg.debug_log)
-    print("old logs     : %s" % keep_text(cfg))
-    files = logs_since(cfg, 0)[-newest:]
-    if files:
-        print("newest       :")
-        for path in files:
-            print("  %s" % path)
-    else:
-        print("newest       : none yet")
-    return 0

@@ -45,8 +45,8 @@ def args(**kw):
 def log_cfg(tmp):
     """The parts of a Config the log functions read."""
     state = os.path.join(tmp, "st")
-    return types.SimpleNamespace(log_dir=os.path.join(tmp, "logs"), state_dir=state,
-                                 debug_log=os.path.join(state, "debug.log"))
+    return types.SimpleNamespace(log_dir=os.path.join(tmp, "logs"), state_dir=state, log_keep_days=180,
+                                 log_max_mb=0, debug_log=os.path.join(state, "debug.log"))
 
 
 class PrivateTmux(object):

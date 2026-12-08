@@ -12,6 +12,32 @@ from truffle import state
 from truffle.results import PING_UP, WAIT, Results
 
 
+class TestLayouts(TempDir):
+    """Saved pane layouts (^P, review 2026-12-06): a name for devices, in pane order."""
+
+    def test_save_replace_forget(self):
+        st = state.UserState(os.path.join(self.tmp, "st"))
+        self.assertEqual(st.load_layouts(), {})
+        st.save_layout("core-ber", ["ab-12-s34-w4", "ab-12-s34-w3"])
+        st.save_layout("lab", ["x", "y"])
+        self.assertEqual(st.load_layouts(), {"core-ber": ["ab-12-s34-w4", "ab-12-s34-w3"], "lab": ["x", "y"]})
+        st.save_layout("core-ber", ["z", "ab-12-s34-w4"])                  # replaced, order kept
+        self.assertEqual(st.load_layouts()["core-ber"], ["z", "ab-12-s34-w4"])
+        st.forget_layout("lab")
+        self.assertEqual(list(st.load_layouts()), ["core-ber"])
+        self.assertEqual(os.stat(os.path.join(self.tmp, "st", "layouts")).st_mode & 0o777, 0o600)
+
+    def test_a_row_that_cannot_be_used_is_skipped(self):
+        st = state.UserState(os.path.join(self.tmp, "st"))
+        os.makedirs(os.path.join(self.tmp, "st"))
+        with open(os.path.join(self.tmp, "st", "layouts"), "w") as f:
+            f.write("has space\ta\tb\nempty\n\nok\ta\n")
+        self.assertEqual(st.load_layouts(), {"ok": ["a"]})
+        self.assertFalse(state.valid_layout_name("a b"))
+        self.assertFalse(state.valid_layout_name("x" * 33))
+        self.assertTrue(state.valid_layout_name("core-ber_2.a"))
+
+
 class TestUserState(TempDir):
     def test_saved_devices(self):
         """D55, D56: your own devices with their login - in your state dir only, 0600, a

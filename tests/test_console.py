@@ -41,14 +41,12 @@ class TestConsole(TempDir):
         self.assertEqual(console.console_user(cfg, "timmy", 1), "timmy:7001")
         self.assertTrue(config.valid_user(console.console_user(cfg, "timmy", 12)))
 
-    def test_login_template(self):
+    def test_the_login_template_is_fixed_now(self):
+        """console_login / console_port_base left truffle.conf (review 2026-12-06): an old
+        file that sets them still loads, and the template stays user:<7000 + line>."""
         cfg = config.load_config(args(config=self.write("c.conf", "[truffle]\nconsole_login = {user}:port{port}\n"
                                                                "console_port_base = 0\n")))
-        self.assertEqual(console.console_user(cfg, "timmy", 5), "timmy:port5")
-        for body in ("console_login = {user}\n", "console_login = {user}:{port}{0}\n",
-                     "console_login = {user.__class__}:{port}\n", "console_port_base = lots\n"):
-            with self.assertRaises(config.ConfigError, msg=body):
-                config.load_config(args(config=self.write("c.conf", "[truffle]\n" + body)))
+        self.assertEqual(console.console_user(cfg, "timmy", 5), "timmy:7005")
 
     def test_last_lines_and_login_are_remembered_per_terminal_server(self):
         st = state.UserState(os.path.join(self.tmp, "state"))

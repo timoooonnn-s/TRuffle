@@ -16,7 +16,7 @@ from .inventory import valid_host
 from .results import Results
 from .state import UserState
 from .terminal import CHARSETS, Notes
-from .tmux import record_pane
+from .tmux import pane_logged_in, record_pane
 
 
 def fetch_login(socket_path, ticket):
@@ -71,10 +71,14 @@ def pane_main(cfg, socket_path, ticket, host, name, console=None, server_mode="r
     # The status file is shared and merges by time, so TRuffle picks the result up when
     # it comes back, however long this ran.
     store = UserState(cfg.state_dir)
+    pane = os.environ.get("TMUX_PANE", "")
     result = ssh_flow(cfg, label, host, ssh_user, password, notes,
                       lambda r: record_attempt(store, Results(), host, name or host, r), back=close,
-                      console=switch_login)
+                      console=switch_login, on_start=lambda: pane_logged_in(pane))
     password = login = None        # the only copies of the logins this pane holds
+    # Done one way or another: this pane no longer holds up synchronized panes - a pane
+    # that never got in must not keep the others from going sync.
+    pane_logged_in(pane)
     if result.auth_failed:
         # Tell TRuffle too, so it drops the password instead of spending it on the
         # next device as well - the socket is already closed by now.
