@@ -244,7 +244,8 @@ with `*` and `?`.
 |---|---|
 | `w4`, `ber core` | a word from the start of a part. `s34` finds `ab-12-s34-w4`, `34` does not |
 | `ab12s34`, `bc01` | each piece starts a later part: `ab12s34` finds `ab-12-s34-w4`, `bc01` finds `ber-core-01`. A piece inside a part never matches, so `w4` does not find `wx-x4-sxx-xx` and `a4` does not find `ab-12-s34-w4` |
-| `@core-ber` | a saved [group](#groups): its devices, in pane order. `Ctrl-P` lists yours |
+| `@`, `@core`, `core` | a saved [group](#groups) as a **row** with its devices beside it, above the device rows: `@` lists every group, anything shorter than a full name lists the ones it is part of. `Enter` on the row opens that group |
+| `@core-ber` | a group's **devices**, in pane order - the whole name, and as a filter with other terms (`@core-ber ping:down`) |
 | `'10.1.2` | exactly this text (a leading `'` also switches the splitting off) |
 | `*-l1`, `??-??-s??-w3` | **pattern:** `*` = anything, `?` = one character, matched against a **whole** column. This is how you filter by role: `*-l1` finds `ab-12-s34-l1` and **not** `...-l11`, which a plain word can't tell apart. A name like `sw1.example.net` also matches on just `sw1`, so you don't have to write `*-l1.*` |
 | `w3\|w4` | **either one.** Space stays AND, so OR goes inside one term: `ab-* w3\|w4` = site `ab` **and** (`w3` **or** `w4`). Works with fields too: `ping:up\|wait` |
@@ -362,18 +363,31 @@ panes that did get in.
 The same handful of devices every day? **Mark them** (in the order you want the panes), press **`Ctrl-P`**
 and give the group a name.
 
-**`Ctrl-P`** with nothing marked lists **everything you saved** - your groups (`@`) and your own devices
-(`*`) in one window. It is always in the footer, because neither was findable before without knowing it
-was there. Pick one with the arrows and **`Enter`**: a group puts **`@name`** in the search and shows
-exactly those devices in pane order, so **`Enter`** again (ssh) opens them all in one tmux session - no
-marking. A device that is no longer in the list is named and left out; the others still open.
+**Your groups are rows of the list.** Type **`@`** and every one of them is there; type part of a name and
+the ones it is part of are too - `lab` finds the group `labor`. Each row reads `@name` with **its devices
+beside it**, so two groups that hold the same switches can be told apart:
 
-- Typing `@name` in the search does the same without the window. `@name` also works as a filter like any
-  other term: `@core-ber ping:down`, `-@core-ber`.
-- `Del` forgets what is selected - a group, or one of your own devices (both ask first). Saving a group
-  under an existing name asks before it replaces it.
-- Groups are yours alone (`groups` in the state directory, `layouts` before v2.8), up to 9 devices -
-  one pane each.
+```
+  @ labor         fake-good, fake-two
+  @ labor-core    fake-good, fake-dead
+```
+
+**`Enter`** on such a row opens that group - one key, no marking, one tmux pane per device. A device that is
+no longer in the list is named and left out; the others still open.
+
+- After `@` the cursor starts on a group, because that is what you asked for. After a plain word it stays on
+  the first **device**, so `lab` + `Enter` still ssh's a switch - the groups it found are listed above it.
+- A group is not a device: `Tab`, `Ctrl-A`, `Ctrl-E` and `Ctrl-N` leave its row alone, and the counter in the
+  top right says `2 groups · 0/6 devices`.
+- `@name` is also a **filter on devices** like any other term, which is what more than one word makes it:
+  `@core-ber ping:down`, `-@core-ber`.
+
+**`Ctrl-P`** with nothing marked lists **everything you saved** - your groups (`@`) and your own devices
+(`*`) in one window. Pick one with the arrows and `Enter` to put it in the search; `Del` forgets what is
+selected (both ask first). Saving a group under an existing name asks before it replaces it.
+
+Groups are yours alone (`groups` in the state directory, `layouts` before v2.8), up to 9 devices -
+one pane each.
 
 **TRuffle started inside tmux** uses your own tmux: it switches your client to the pane session instead of
 attaching a new one, so the way back is `Ctrl-b L` (the session you came from), not `Ctrl-b d` - that would

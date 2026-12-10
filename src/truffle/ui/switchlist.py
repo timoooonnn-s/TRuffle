@@ -3,7 +3,7 @@ No curses here - App draws it and feeds it keys."""
 
 from ..inventory import IPV4_LIKE, DataError, Device, build_devices, data_issues, read_table, typed_target
 from ..results import STATUS_COLUMNS
-from ..search import Fields, default_order, filter_devices, single_group
+from ..search import Fields, default_order, filter_devices, matching_groups, single_group
 
 
 class SwitchList(object):
@@ -128,18 +128,47 @@ class SwitchList(object):
                               self.store.recent, self.found, marked=self.marked, groups=self.groups)
         view = default_order(view, self.query, self.store.recent, self.found, self.groups)
         typed = self.typed_device(view)
-        if typed is not None:
-            if keep is not None and keep.origin == "typed" and keep.name == typed.name:
-                typed = keep                    # the same row: a refresh keeps it selected
-            view.insert(0, typed)
-        self.view = view
-        self.cursor = next((i for i, d in enumerate(view) if d is keep), 0)
+        if typed is not None and keep is not None and keep.origin == "typed" and keep.name == typed.name:
+            typed = keep                        # the same row: a refresh keeps it selected
+        rows = self.group_rows()
+        if keep is not None and keep.origin == "group":
+            rows = [keep if row.name == keep.name else row for row in rows]     # and the same group
+        # above the devices: the address you typed (D55), then the groups the search names
+        self.view = ([typed] if typed is not None else []) + rows + view
+        self.cursor = next((i for i, d in enumerate(self.view) if d is keep), self.default_cursor())
+
+    def group_rows(self):
+        """The groups the search names, as rows of the list: "@labor" in the name column
+        and nothing else, so App can draw the devices beside it where the PING / SSH cells
+        of a device go.  `name` is the group's, `host` empty - a group is not an address,
+        and everything that connects or marks goes by `origin`."""
+        rows = []
+        for name in matching_groups(self.query, self.groups):
+            values = {self.picked["name"]: "@" + name}
+            rows.append(Device(values, "", name, [values.get(h, "") for h, _ in self.columns], "group"))
+        return rows
+
+    def wants_groups(self):
+        """Does the search ask for GROUPS (@...)?  Then a group row is what Enter acts on;
+        a word on its own only SHOWS the groups it found, above the devices."""
+        return self.query.lstrip().startswith("@")
+
+    def default_cursor(self):
+        """The row selected when the one that was is gone: a GROUP when you searched for
+        groups, the first device otherwise.  So typing a word and Enter still ssh's a
+        switch, whatever groups that word also found (user, 2026-12-10)."""
+        if self.wants_groups():
+            return 0
+        return next((i for i, d in enumerate(self.view) if d.origin != "group"), 0)
 
     def set_query(self, query):
         self.query = query
         self.refilter()
-        if self.view and self.view[0].origin == "typed":
-            self.cursor = 0        # what you just typed - never the 10.1.2.30 that was selected
+        # The row the QUERY points at wins over the one you were on: the address you just
+        # typed (never the 10.1.2.30 that was selected), or the first group once you asked
+        # for groups - the device you came from is in the view too and would keep the cursor.
+        if self.view and (self.view[0].origin == "typed" or self.wants_groups()):
+            self.cursor = 0
 
     def status_changed(self, keep=None, force=False):
         """New ping / ssh results: keep ping: / ssh: searches up to date.  force also

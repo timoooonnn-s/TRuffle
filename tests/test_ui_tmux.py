@@ -878,6 +878,69 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn("fake-good", titles)
         self.assertIn("fake-two", titles)
 
+    def save_group(self, name, *devices):
+        """Mark those devices and save them as a group, then clear the search and marks."""
+        for i, device in enumerate(devices):
+            if i:
+                self.keys("C-u")
+            self.keys(device, literal=True)
+            self.keys("Tab")
+        self.wait_for("%d marked" % len(devices))
+        self.keys("C-p")
+        self.wait_for("Save group")
+        self.keys(name, literal=True)
+        self.keys("Enter")
+        self.wait_for("Saved group @%s: %d devices" % (name, len(devices)))
+        self.keys("C-u")
+        self.keys("Escape")
+        self.wait_for("Marks cleared")
+
+    def test_the_search_finds_your_groups_and_opens_one(self):
+        """User, 2026-12-10: a group was findable only by typing its name in full, and
+        what you then saw were its DEVICES - so two groups holding the same switches could
+        not be told apart, let alone opened as a group.  "@" lists them all, part of a name
+        finds them, each row names its devices, and Enter on the row opens that group."""
+        self.save_group("labor", "fake-good", "fake-two")
+        self.save_group("labor-core", "fake-good", "fake-dead")   # shares a switch with it
+        self.keys("@", literal=True)
+        self.wait_for("@labor-core")
+        screen = self.screen()
+        self.assertIn("fake-good, fake-two", screen)       # which devices are in which group
+        self.assertIn("fake-good, fake-dead", screen)
+        self.assertIn("2 groups", screen)
+        self.assertIn("0/6 devices", screen)               # "@" is the groups: no device is one
+        self.keys("C-u")
+        self.keys("lab", literal=True)                     # part of the name finds them too
+        self.wait_for("@labor")
+        self.assertIn("2 groups", self.screen())
+        self.keys("C-u")
+        self.keys("@labor-", literal=True)                 # down to the one that is meant
+        self.wait_for("1 group")
+        self.keys("Enter")                                 # one Enter on the row: the group
+        self.wait_for("Username")
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        session = self.wait_for_session()
+        self.pane_showing(session, "FAKE-SW:1>")
+        titles = tmux("list-panes", "-t", "=" + session, "-F", "#{pane_title}")
+        self.assertIn("fake-good", titles)
+        self.assertIn("fake-dead", titles)                 # labor-core, not labor
+        self.assertNotIn("fake-two", titles)
+
+    def test_a_group_row_is_not_a_device(self):
+        """It has no address, so nothing that needs one may take it: Tab and ^A leave it
+        alone, ^N is for devices, and the device count does not count it."""
+        self.save_group("labor", "fake-good", "fake-two")
+        self.keys("@", literal=True)
+        self.wait_for("@labor")
+        self.keys("Tab")
+        self.wait_for("@labor is a group, not a device")
+        self.assertIn("0/6 devices", self.screen())        # the Tab marked nothing
+        self.keys("C-n")
+        self.wait_for("^N is for a device")
+        self.keys("C-a")
+        self.wait_for("Nothing to mark - the search shows no device")
+
     def test_the_saved_list_finds_your_own_devices_too(self):
         """User, 2026-12-08: what you saved has to be findable without knowing it is
         there.  ^N saved a device, and ^P is the one key that lists it - `is:saved` only

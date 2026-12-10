@@ -137,7 +137,11 @@ class App(object):
 
     def draw_frame(self):
         th, sym, lst = self.screen.th, self.screen.sym, self.list
-        right = "%d/%d devices" % (len(lst.view), len(lst.devices))
+        shown = sum(1 for d in lst.view if d.origin != "group")
+        right = "%d/%d devices" % (shown, len(lst.devices))
+        if len(lst.view) > shown:               # group rows: "@" alone finds no device at all
+            found = len(lst.view) - shown
+            right = "%d group%s %s %s" % (found, "" if found == 1 else "s", sym["sep"], right)
         if self.creds.own:
             right = "%s %s %s" % (self.creds.own.user, sym["sep"], right)
         if self.creds.local:
@@ -155,7 +159,7 @@ class App(object):
         if self.panes.mine:
             hints[4:4] = [("^T", "back to tmux"), ("^K", "close tmux")]
         dev = lst.selected()
-        if dev is not None and dev.origin != "csv":
+        if dev is not None and dev.origin in ("typed", "saved"):
             hints.insert(0, ("^N", "save" if dev.origin == "typed" else "change"))
         esc = self.escape_step()
         if esc:                    # what the next ESC does - it depends on what is set (D50)
@@ -206,9 +210,14 @@ class App(object):
     def draw_table(self, y_head, h, w):
         scr, th, sym, lst = self.screen.scr, self.screen.th, self.screen.sym, self.list
         widths = lst.widths
-        if lst.view and lst.view[0].origin == "typed":      # an address longer than any name
-            cells = lst.view[0].cells
-            widths = [max(n, min(40, len(c))) for n, c in zip(widths, cells)] + widths[len(cells):]
+        for row in lst.view:
+            # The columns are as wide as the DEVICES need; the rows above them have names of
+            # their own - an address longer than any device's, "@labor-core" - and a group cut
+            # to "@labor-c…" is the one thing its row is there to say.
+            if row.origin not in ("typed", "group"):
+                break                                  # those rows are the first ones (refilter)
+            widths = ([max(n, min(40, len(c))) for n, c in zip(widths, row.cells)]
+                      + widths[len(row.cells):])
         widths = fit_widths(widths, w - TABLE_X - 3 - 2 * (len(widths) - 1))
         labels = [label for _, label in lst.columns] + [label for label, _, _ in STATUS_COLUMNS]
         x = TABLE_X
@@ -255,14 +264,21 @@ class App(object):
         if sel:
             put(scr, y, 1, sym["marker"], th.marker)
             put(scr, y, 2, " " * (w - 4), th.sel)
-        if d.key in self.list.marked:
+        if d.origin == "group":                    # before the mark: a device may share its name
+            put(scr, y, 2, "@", th.age_sel if sel else th.hint)
+        elif d.key in self.list.marked:
             put(scr, y, 2, "+", th.mark_sel if sel else th.mark)
         elif d.origin == "saved":                  # one of yours, not in the list (D55)
             put(scr, y, 2, "*", th.age_sel if sel else th.hint)
         x = TABLE_X
         marks = self.list.found.get(d, (0, {}))[1]
-        hint = d.origin == "typed" and ("manual login as %s %s ^N saves it" % (d.user, sym["sep"]) if d.user
-                                        else "not in the list %s ^N saves it" % sym["sep"])
+        if d.origin == "group":
+            # its devices, in the columns a group has nothing to put in - the whole point of
+            # the row is telling two groups of overlapping switches apart (user, 2026-12-10)
+            hint = ", ".join(self.list.groups.get(d.name, ()))
+        else:
+            hint = d.origin == "typed" and ("manual login as %s %s ^N saves it" % (d.user, sym["sep"])
+                                            if d.user else "not in the list %s ^N saves it" % sym["sep"])
         for i, value in enumerate(d.cells):
             put(scr, y, x, fit(value, widths[i], sym["more"]), th.sel if sel else th.text)
             visible = len(value) if len(value) <= widths[i] else widths[i] - 1
@@ -411,6 +427,10 @@ class App(object):
         if dev.origin == "typed":
             self.message("%s is not in the list - ^N saves it, then it can be marked" % dev.name)
             return
+        if dev.origin == "group":
+            self.message("@%s is a group, not a device - Enter opens it, Tab marks the devices below"
+                         % dev.name)
+            return
         at = lst.cursor
         lst.toggle_mark(dev)
         if "is:marked" in lst.query.lower():
@@ -452,9 +472,10 @@ class App(object):
         """Ctrl-A: mark every device in the current view - or, when they all are marked
         already, unmark them (D50: the sweep was done by holding Tab).  Marks elsewhere stay.
         The typed-address row is left out, exactly as Tab refuses it (D55): a mark on it
-        could not be used by ssh or ping, and only made the counters disagree."""
+        could not be used by ssh or ping, and only made the counters disagree.  A group row
+        is left out for the same reason - and its devices are in the view anyway."""
         lst = self.list
-        view = [d for d in lst.view if d.origin != "typed"]
+        view = [d for d in lst.view if d.origin not in ("typed", "group")]
         if not view:
             typed = next((d for d in lst.view if d.origin == "typed"), None)
             self.message(("%s is not in the list - ^N saves it, then it can be marked" % typed.name)
@@ -477,18 +498,19 @@ class App(object):
         """Ctrl-E: the devices in the current view, with their results, as a CSV in your
         home folder (D50)."""
         lst = self.list
-        if not lst.view:
+        devices = [d for d in lst.view if d.origin != "group"]      # a group has no CSV row
+        if not devices:
             self.message("Nothing to export - the search shows no device")
             return
         try:
-            path = export_csv(export_path(), lst.view, lst.headers, lst.delimiter, self.results)
+            path = export_csv(export_path(), devices, lst.headers, lst.delimiter, self.results)
         except OSError as e:
             self.message("cannot write the export: %s" % (e.strerror or e), error=True, seconds=12)
             return
         home = os.path.expanduser("~")
         shown = "~" + path[len(home):] if path.startswith(home + os.sep) else path
         self.message("Exported %d device%s to %s"
-                     % (len(lst.view), "" if len(lst.view) == 1 else "s", shown), seconds=15)
+                     % (len(devices), "" if len(devices) == 1 else "s", shown), seconds=15)
 
     # -- commands -----------------------------------------------------------------------
 
@@ -505,6 +527,8 @@ class App(object):
         dev = self.list.selected()
         if dev is None:
             self.message("No device selected", error=True)
+        elif dev.origin == "group":
+            self.group_row(dev, command)
         elif command == "details":
             self.show_details(dev)
         elif not valid_host(dev.host):
@@ -522,11 +546,31 @@ class App(object):
             self.actions.ssh(dev)
         return True
 
+    def group_row(self, dev, command):
+        """A group row Enter did NOT open: ssh and ping went through `run_on_marks`, which
+        opens two devices or more, so what reaches here is a group the list has lost its
+        devices from - and `details`, which belong to a device."""
+        left, _ = self.list.group_devices(dev.name)
+        if command == "details":
+            self.message("Group @%s: %s  %s  Enter opens them all in tmux, ^P forgets the group"
+                         % (dev.name, ", ".join(self.list.groups[dev.name]), self.screen.sym["sep"]),
+                         seconds=15)
+        else:
+            self.message("Group @%s: %d of its devices %s still in the list - it needs two to open "
+                         "as a group, ^P forgets it" % (dev.name, len(left), "is" if len(left) == 1 else "are"),
+                         error=True, seconds=12)
+
     def run_on_marks(self, command):
         """With 2+ usable marks ssh / ping act on them, whatever is selected (D38) - and
         with none, on the group the search is (@name).  False = the selected row is meant."""
         marked = [d for d in self.list.marked_devices() if valid_host(d.host)]
-        group = self.list.group() if not self.list.marked else None
+        selected = self.list.selected()
+        group = None
+        if not self.list.marked:
+            # the group row you are ON, else the group the search is (@name alone) - one
+            # Enter on the row opens the whole group (user, 2026-12-10)
+            group = (selected.name if selected is not None and selected.origin == "group"
+                     else self.list.group())
         missing = []
         if group is not None:
             marked, missing = self.list.group_devices(group)
@@ -587,6 +631,9 @@ class App(object):
         yours, change its name and login or forget it (D55, D56).  The shared device list
         is never written."""
         lst, dev = self.list, self.list.selected()
+        if dev is not None and dev.origin == "group":
+            self.message("^N is for a device - ^P lists your groups and forgets @%s" % dev.name)
+            return
         if dev is None or dev.origin == "csv":
             self.message("^N saves an address you typed in the search (10.1.2.3, sw1.lab.example, "
                          "admin@10.1.2.3) - this device is in the list already")

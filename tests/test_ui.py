@@ -455,7 +455,9 @@ class TestLayoutsInTheList(TempDir):
         lst.save_group("pair", lst.marked_devices())
         lst.set_query("@pair")
         self.assertEqual(lst.group(), "pair")
-        self.assertEqual([d.name for d in lst.view], ["cd-1", "ab-1"])            # pane order
+        # the group is a row of its own above the devices it opens, which stay in pane order
+        self.assertEqual([(d.origin, d.name) for d in lst.view],
+                         [("group", "pair"), ("csv", "cd-1"), ("csv", "ab-1")])
         lst.store.save_group("pair", ["cd-1", "gone-9", "ab-1"])
         lst.load()
         devices, missing = lst.group_devices("pair")
@@ -463,6 +465,66 @@ class TestLayoutsInTheList(TempDir):
         lst.forget_group("pair")
         self.assertIsNone(lst.group())
         self.assertEqual(lst.view, [])
+
+    def groups(self):
+        """Two groups that share a device, as real ones do - `labor` and `labor-core` both
+        hold cd-1 - and a device whose own name holds "lab"."""
+        csv = self.write("g.csv", "Name;IP\nab-1;10.0.0.1\nlab-sw-1;10.0.0.2\ncd-1;10.0.0.3\n")
+        conf = self.write("g.conf", "[truffle]\ndata = %s\ncolumns = Name, IP\n" % csv)
+        cfg = config.load_config(args(config=conf))
+        lst = switchlist.SwitchList(cfg, state.UserState(os.path.join(self.tmp, "st")), Results())
+        self.assertEqual(lst.load(), [])
+        lst.store.save_group("labor", ["cd-1", "ab-1"])
+        lst.store.save_group("labor-core", ["cd-1", "lab-sw-1"])
+        lst.load()
+        return lst
+
+    def test_a_bare_at_lists_every_group_and_no_device(self):
+        """User, 2026-12-10: the groups were findable only by typing a name in full.  "@"
+        used to show the WHOLE list - it was read as a term not yet typed."""
+        lst = self.groups()
+        lst.set_query("@")
+        self.assertEqual([(d.origin, d.name) for d in lst.view],
+                         [("group", "labor"), ("group", "labor-core")])
+        self.assertEqual(lst.selected().name, "labor")       # @ means groups: Enter opens one
+        self.assertEqual(lst.selected().cells[0], "@labor")  # how the row reads
+
+    def test_part_of_a_name_finds_the_group_and_leaves_the_cursor_on_a_device(self):
+        """"lab" shows the group `labor` (user, 2026-12-10) - but Enter after a word you
+        typed still ssh's a switch, so the cursor stays on the first device."""
+        lst = self.groups()
+        lst.set_query("lab")
+        self.assertEqual([(d.origin, d.name) for d in lst.view],
+                         [("group", "labor"), ("group", "labor-core"), ("csv", "lab-sw-1")])
+        self.assertEqual(lst.selected().name, "lab-sw-1")    # the device, not either group
+        lst.set_query("@lab")                                # the same two groups, now picked
+        self.assertEqual((lst.selected().origin, lst.selected().name), ("group", "labor"))
+
+    def test_a_group_row_is_no_device(self):
+        """It has no address of its own, and its devices stay in pane order."""
+        lst = self.groups()
+        lst.set_query("@")
+        row = lst.selected()
+        self.assertEqual((row.host, row.user, row.login), ("", None, "radius"))
+        self.assertEqual([d.name for d in lst.group_devices(row.name)[0]], ["cd-1", "ab-1"])
+
+    def test_only_one_word_names_groups(self):
+        """A longer search is a device filter - a group row in it is noise."""
+        lst = self.groups()
+        lst.set_query("lab 10.0.0.2")
+        self.assertEqual([(d.origin, d.name) for d in lst.view], [("csv", "lab-sw-1")])
+        lst.set_query("")
+        self.assertEqual([d.origin for d in lst.view], ["csv", "csv", "csv"])
+
+    def test_the_selected_group_survives_another_letter(self):
+        """Down to the second group, then one more letter: the row you were on stays."""
+        lst = self.groups()
+        lst.set_query("@labor")
+        lst.move(1)
+        self.assertEqual(lst.selected().name, "labor-core")
+        lst.set_query("@labor-")
+        self.assertEqual([d.name for d in lst.view], ["labor-core"])
+        self.assertEqual(lst.selected().name, "labor-core")
 
 
 class TestTypedAndSavedDevices(TempDir):

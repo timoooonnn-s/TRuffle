@@ -181,8 +181,25 @@ class TestLayoutSearch(unittest.TestCase):
         self.assertEqual(self.names("@core ab"), ["ab-12-s34-w3"])                  # still narrows
         self.assertEqual(self.names("-@core"), ["ab-12-s34-w4"])
         self.assertEqual(self.names("@nosuch"), [])
-        self.assertEqual(len(self.names("@")), 3)                                   # just started typing
+        # "@" is the groups, so it is no device: it used to be read as a term not yet typed
+        # and showed the whole list, while "@c" already showed none of it (2026-12-10)
+        self.assertEqual(self.names("@"), [])
         self.assertIsNone(search.single_group("@core ab", self.groups))
+
+    def test_which_groups_a_search_names(self):
+        """The group ROWS above the devices: "@" every group, part of a name the ones it is
+        part of - "lab" finds "labor" (user, 2026-12-10)."""
+        groups = {"labor": [], "labor-core": [], "Berlin": []}
+        self.assertEqual(search.matching_groups("@", groups), ["labor", "labor-core", "Berlin"])
+        self.assertEqual(search.matching_groups("lab", groups), ["labor", "labor-core"])
+        self.assertEqual(search.matching_groups("@lab", groups), ["labor", "labor-core"])
+        self.assertEqual(search.matching_groups("@LABOR-", groups), ["labor-core"])     # case ignored
+        self.assertEqual(search.matching_groups("berlin", groups), ["Berlin"])
+        self.assertEqual(search.matching_groups("core", groups), ["labor-core"])        # anywhere in it
+        self.assertEqual(search.matching_groups("nosuch", groups), [])
+        self.assertEqual(search.matching_groups("", groups), [])             # no search, no rows
+        self.assertEqual(search.matching_groups("lab lab", groups), [])      # a filter, not a name
+        self.assertEqual(search.matching_groups("@", {}), [])                # nothing saved
 
 
 class TestFuzzyMatch(unittest.TestCase):

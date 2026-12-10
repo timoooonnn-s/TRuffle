@@ -1,7 +1,10 @@
 """The search language (README "Search"; D12, D16, D34): every space-separated term must
 match.  word = every piece starts a segment (ab12s34 = ab-12-s34-..); 'word = exact;
 * ? = pattern over a whole column; field:value; ping:/ssh:/is:; -term excludes; @name = a
-group; a|b = either, inside one term.
+group's devices; a|b = either, inside one term.
+
+A group is also a ROW of its own above the devices (`matching_groups`), which is what a
+bare `@` and a part of a name like `lab` find - the filters here only ever match devices.
 
 (`~word`, the loose match D39 kept around, is gone: with eight other forms to remember it
 was the one nobody reached for, and the names it loosened are exactly the ones `*` filters
@@ -236,14 +239,17 @@ def compile_query(query, fields, status, recent, marked, groups=None):
     and inside a term ANY alternative."""
     terms = []
     for token in query.lower().split():
-        if token.strip("'-|@") == "":                # just started typing a term: no filter yet
+        # "@" alone asks for the GROUPS (the rows matching_groups makes), so no device is
+        # one: it used to be read as a term not yet typed, and showed the whole list, while
+        # "@l" already showed none of it.
+        if token.strip("'-|@") == "" and token != "@":    # just started typing: no filter yet
             continue
         negate = len(token) > 1 and token.startswith("-")
         if negate:
             token = token[1:]
         alts = []
         for alt in alternatives(token, fields):
-            if alt.startswith("@") and len(alt) > 1:
+            if alt.startswith("@"):
                 alts.append((False, group_term(group_name(alt, groups), groups)))
             elif alt.startswith("'") and len(alt) > 1:
                 alts.append((False, exact_term(alt[1:], fields, status, recent, marked, exact=True)))
@@ -298,6 +304,22 @@ def filter_devices(devices, query, fields=None, status=None, recent=None, found=
         if found is not None and match[1]:
             found[d] = match
     return out
+
+
+def matching_groups(query, groups):
+    """The groups a search NAMES, in saved order - the rows App puts above the devices.
+    A bare "@" names every one of them; any other single word names the groups whose name
+    contains it, so "lab" finds the group "labor" (user, 2026-12-10: neither was findable
+    without typing the name in full).
+
+    One word only: a longer search is a device filter, and group rows in it are noise."""
+    words = query.lower().split()
+    if len(words) != 1 or not groups:
+        return []
+    word = words[0].lstrip("@")
+    if not word:
+        return list(groups) if words[0].startswith("@") else []
+    return [name for name in groups if word in name.lower()]
 
 
 def single_group(query, groups):
