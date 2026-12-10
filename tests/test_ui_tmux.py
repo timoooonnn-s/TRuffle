@@ -280,6 +280,56 @@ class UiSmokeTest(unittest.TestCase):
         seen = [tmux("capture-pane", "-p", "-t", p) for p in self.panes(session)]
         self.assertEqual(sorted("as labadmin" in s for s in seen), [False, True])
 
+    def test_each_login_held_is_forgotten_on_its_own(self):
+        """User, 2026-12-08: one mistyped login cost you all of them.  Ctrl-G has a row per
+        login held, keyed 1 2 3 and named by the account it logs in as - here your own and a
+        device's local account side by side, and only the one you pick goes."""
+        self.keys("10.99.0.12", literal=True)            # a device that takes the local account
+        self.wait_for("not in the list")
+        self.keys("C-n")
+        self.wait_for("Save device")
+        self.keys("lab-box", literal=True)
+        self.keys("Down", "Right")                       # radius -> local
+        self.wait_for("the devices' local account")
+        self.keys("Enter")
+        self.wait_for("Saved lab-box")
+        self.keys("Enter")
+        self.wait_for("Local account")
+        self.keys("labadmin", literal=True)
+        self.keys("Tab")
+        self.keys("lab123", literal=True)
+        self.keys("Enter")
+        self.wait_for("FAKE-SW:1>")
+        self.keys("exit", literal=True)
+        self.keys("Enter")
+        self.wait_for("Disconnected from lab-box")
+        self.keys("C-u")
+        self.keys("fake-good", literal=True)             # and your own login, for a CSV device
+        self.keys("Enter")
+        self.wait_for("Username")
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        self.wait_for("FAKE-SW:1>")
+        self.keys("exit", literal=True)
+        self.keys("Enter")
+        self.wait_for("Disconnected from fake-good")
+        self.assertIn("local: labadmin", self.screen())  # both held, and the top bar says so
+        self.keys("C-g")
+        self.wait_for("Forget the RADIUS login")
+        window = self.window_text()
+        self.assertIn("1 Forget the RADIUS login held", window)
+        self.assertIn("2 Forget the local account held labadmin", window)
+        self.assertIn("p Forget all of them", window)    # only worth a row when there are several
+        self.keys("2", literal=True)                     # the mistyped one, and nothing else
+        self.wait_until("the row for all of them stayed, so more than one is still held",
+                        lambda: "Forget all of them" in self.window_text(), False)
+        window = self.window_text()
+        self.assertIn("Forget the RADIUS login", window)   # yours untouched
+        self.assertNotIn("local account", window)
+        self.keys("Escape")
+        self.wait_for("Local account forgotten (you asked)")
+        self.assertNotIn("local: labadmin", self.screen())
+
     def test_user_at_an_address_is_a_manual_login_saved_and_changed(self):
         """D56: labadmin@ - ssh as labadmin, you type the password at the switch, TRuffle
         asks and keeps nothing; saved with that user, then changed in its ^N window."""

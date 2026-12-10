@@ -12,13 +12,20 @@ def creds_expired(now, entered_at, minutes):
 
 
 def join_words(words):
-    """'password', 'password and local account', 'password, local account and ...' - what
-    the messages that name the held logins read like out loud."""
+    """'RADIUS login', 'RADIUS login and local account', 'RADIUS login, local account and
+    ...' - what the messages that name the held logins read like out loud."""
     if not words:
         return ""
     if len(words) == 1:
         return words[0]
     return "%s and %s" % (", ".join(words[:-1]), words[-1])
+
+
+def as_sentence(words):
+    """join_words with the first letter raised, and ONLY that one: str.capitalize lowers
+    every other, which turned "RADIUS login forgotten" into "Radius login forgotten"."""
+    text = join_words(words)
+    return text[:1].upper() + text[1:]
 
 
 def minutes_text(minutes):
@@ -32,7 +39,7 @@ def minutes_text(minutes):
 
 # The logins TRuffle can hold: attribute -> what every message calls it.  Everything that
 # reports or drops them walks this, instead of naming the three one by one three times over.
-SLOTS = (("own", "password"),
+SLOTS = (("own", "RADIUS login"),
          ("local", "local account"),
          ("server", "terminal server account"))
 

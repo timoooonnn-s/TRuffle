@@ -102,7 +102,8 @@ def pane_main(cfg, socket_path, ticket, host, name, console=None, server_mode="r
         # next device as well - the socket is already closed by now.
         store.note_auth_failure(host)
         notes.ask("Login failed on %s - wrong password?" % label,
-                  "TRuffle will ask for the %s again." % ("local account" if login_kind == "local" else "password"),
+                  "TRuffle will ask for the %s again."
+                  % ("local account" if login_kind == "local" else "RADIUS login"),
                   "Press any key to %s ..." % close)
     elif result.prompt_missed:
         notes.ask("No password prompt recognised on %s - you had to type it." % label,

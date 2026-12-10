@@ -597,7 +597,7 @@ that won't log in. **`Ctrl-G`** opens them without restarting TRuffle:
 |---|---|---|
 | `l` | Session log | start/stop recording ssh sessions to files ([details](#session-logging)), **including tmux panes that are already running**. Shows the folder while on - `~` for your home directory, and a path too long for the window keeps its end (`…/by-user/logs`) |
 | `d` | Debug log | start/stop recording what happens around each login ([details](#debug-log)). Shows the file while on |
-| `1` `2` `3` | Forget **one** login | one row per login held, named by the user it logs in as: your password, the devices' [local account](#terminal-servers-console), a terminal server's. Mistyped one of them? Drop that one and keep the rest |
+| `1` `2` `3` | Forget **one** login | one row per login held, named by the user it logs in as: your RADIUS login, the devices' [local account](#terminal-servers-console), a terminal server's. Mistyped one of them? Drop that one and keep the rest |
 | `p` | Forget all of them | drops every login held, e.g. before you leave your desk. Running sessions and tmux panes are untouched either way |
 | `f` | Log files of this session | lists every log file written since TRuffle started, with its [full path](#where-the-log-files-are) |
 | `ESC` | | close |

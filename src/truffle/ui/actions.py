@@ -8,7 +8,7 @@ import time
 from ..config import valid_user
 from ..connect import pause_on_failure, record_attempt, ssh_flow
 from ..console import ConsoleLogin, console_user, lines_text
-from ..credentials import join_words, minutes_text
+from ..credentials import as_sentence, minutes_text
 from ..handover import Handover
 from ..logs import log_note
 from ..results import SSH_FAILED
@@ -70,7 +70,7 @@ class Actions(object):
         really went - it said "Password forgotten" while the local accounts went with it."""
         gone = self.creds.forget(slot)
         self.message("%s forgotten (%s) - you will be asked again."
-                     % (join_words(gone).capitalize() or "Nothing", why), seconds=15)
+                     % (as_sentence(gone) or "Nothing", why), seconds=15)
 
     # -- one device -----------------------------------------------------------------
 
@@ -292,7 +292,7 @@ class Actions(object):
         local_lost = local is not None and self.creds.local is not local
         lost = own_lost or server_lost or local_lost
         lead = ("%s was wrong and has been dropped - you will be asked again.  %s  "
-                % ("Password" if own_lost else "The terminal server's local account" if server_lost
+                % ("Your RADIUS login" if own_lost else "The terminal server's local account" if server_lost
                    else "The local account", self.screen.sym["sep"])) if lost else ""
         if error:
             self.message("%stmux session %s started, but could not show it: %s" % (lead, session, error),
@@ -419,7 +419,7 @@ class Actions(object):
                     self.message("The local account was forgotten (a tmux pane could not log in to %s) - "
                                  "you will be asked again." % host, seconds=15)
             elif self.creds.forget_if_older(stamp):          # it was THIS password that failed
-                self.message("Password forgotten (a tmux pane could not log in to %s) - "
+                self.message("Your RADIUS login was forgotten (a tmux pane could not log in to %s) - "
                              "you will be asked again." % host, seconds=15)
 
     def check_sessions(self):
@@ -440,6 +440,6 @@ class Actions(object):
         gone = self.creds.expire()
         if gone:
             self.message("%s forgotten (typed %s ago) - you will be asked again."
-                         % (join_words(gone).capitalize(), minutes_text(self.cfg.password_lifetime)),
+                         % (as_sentence(gone), minutes_text(self.cfg.password_lifetime)),
                          seconds=15)
 

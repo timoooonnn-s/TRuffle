@@ -46,11 +46,13 @@ class TestLocalAccountForDevices(unittest.TestCase):
         c.set_own("timmy", "secret")
         c.set_server("labts", "lab123")
         self.assertEqual([label for _, label, _ in c.held_logins()],
-                         ["password", "local account", "terminal server account"])
-        # `forget` reports in those same words, and it is what the message is built from
-        self.assertEqual(credentials.join_words(c.forget()).capitalize(),
-                         "Password, local account and terminal server account")
-        self.assertEqual(credentials.join_words(["password"]), "password")
+                         ["RADIUS login", "local account", "terminal server account"])
+        # `forget` reports in those same words, and it is what the message is built from.
+        # Only the FIRST letter is raised: str.capitalize made RADIUS into "Radius".
+        self.assertEqual(credentials.as_sentence(c.forget()),
+                         "RADIUS login, local account and terminal server account")
+        self.assertEqual(credentials.as_sentence(["local account"]), "Local account")
+        self.assertEqual(credentials.join_words(["local account"]), "local account")
         self.assertEqual(credentials.join_words([]), "")
 
     def test_one_login_can_be_forgotten_on_its_own(self):
@@ -66,7 +68,7 @@ class TestLocalAccountForDevices(unittest.TestCase):
         self.assertIsNotNone(c.server)
         self.assertEqual(c.last_local_user, "labadmin")          # pre-filled when it is asked again
         self.assertEqual(c.forget("local"), [])                  # already gone: nothing went
-        self.assertEqual(c.forget(), ["password", "terminal server account"])
+        self.assertEqual(c.forget(), ["RADIUS login", "terminal server account"])
         self.assertFalse(c.held)
 
     def test_the_rows_that_drop_a_login_name_the_user_it_logs_in_as(self):
@@ -76,7 +78,7 @@ class TestLocalAccountForDevices(unittest.TestCase):
         self.assertEqual(c.held_logins(), [])
         c.set_server("labts", "lab123")
         c.set_own("timmy", "secret")
-        self.assertEqual(c.held_logins(), [("own", "password", "timmy"),
+        self.assertEqual(c.held_logins(), [("own", "RADIUS login", "timmy"),
                                            ("server", "terminal server account", "labts")])
 
     def test_refused_it_goes_alone(self):
@@ -107,7 +109,7 @@ class TestLocalAccountForDevices(unittest.TestCase):
         c.set_own("timmy", "secret")
         c.set_local("labadmin", "lab123")
         c.local.typed_at = c.own.typed_at + 59 * 60
-        self.assertEqual(c.expire(c.own.typed_at + 61 * 60), ["password"])
+        self.assertEqual(c.expire(c.own.typed_at + 61 * 60), ["RADIUS login"])
         self.assertIsNone(c.own)
         self.assertIsNotNone(c.local)
 
