@@ -3,7 +3,7 @@ No curses here - App draws it and feeds it keys."""
 
 from ..inventory import IPV4_LIKE, DataError, Device, build_devices, data_issues, read_table, typed_target
 from ..results import STATUS_COLUMNS
-from ..search import Fields, default_order, filter_devices, single_layout
+from ..search import Fields, default_order, filter_devices, single_group
 
 
 class SwitchList(object):
@@ -26,7 +26,7 @@ class SwitchList(object):
         # device key -> True, in the order you marked them.  A dict, not a set: the order
         # decides the pane order, and marks survive a new search (see marked_devices).
         self.marked = {}
-        self.layouts = {}              # saved pane layouts: name -> [device key, ...] (^P, @name)
+        self.groups = {}              # your groups: name -> [device key, ...] (^P, @name)
 
     # -- loading ----------------------------------------------------------------
 
@@ -57,7 +57,7 @@ class SwitchList(object):
             self.issues = data_issues(devices, report["lines"], report["issues"], picked["name"])
         self.loaded += [self.make_device(name, host, "saved", login, user)
                         for host, name, login, user in self.store.load_saved()]
-        self.layouts = self.store.load_layouts()
+        self.groups = self.store.load_groups()
         self.measure()
         if keep is not None:
             keep = next((d for d in self.loaded if d.host == keep.host and d.name == keep.name), None)
@@ -125,8 +125,8 @@ class SwitchList(object):
         keep = keep or self.selected()
         self.found = {}
         view = filter_devices(self.devices, self.query, self.fields, self.results.states,
-                              self.store.recent, self.found, marked=self.marked, layouts=self.layouts)
-        view = default_order(view, self.query, self.store.recent, self.found, self.layouts)
+                              self.store.recent, self.found, marked=self.marked, groups=self.groups)
+        view = default_order(view, self.query, self.store.recent, self.found, self.groups)
         typed = self.typed_device(view)
         if typed is not None:
             if keep is not None and keep.origin == "typed" and keep.name == typed.name:
@@ -153,30 +153,30 @@ class SwitchList(object):
     def move_to(self, index):
         self.cursor = max(0, min(len(self.view) - 1, index))
 
-    # -- saved pane layouts ---------------------------------------------------------
+    # -- groups ----------------------------------------------------------------------
 
-    def layout(self):
-        """The saved layout the search is (exactly one @name), or None."""
-        return single_layout(self.query, self.layouts)
+    def group(self):
+        """The saved group the search is (exactly one @name), or None."""
+        return single_group(self.query, self.groups)
 
-    def layout_devices(self, name):
-        """(the devices of a layout in its pane order, the keys no device has any more)."""
+    def group_devices(self, name):
+        """(the devices of a group in its pane order, the keys no device has any more)."""
         first = {}
         for d in self.loaded:
             first.setdefault(d.key.lower(), d)
-        keys = self.layouts.get(name, [])
+        keys = self.groups.get(name, [])
         return ([first[k.lower()] for k in keys if k.lower() in first],
                 [k for k in keys if k.lower() not in first])
 
-    def save_layout(self, name, devices):
-        self.store.save_layout(name, [d.key for d in devices])
+    def save_group(self, name, devices):
+        self.store.save_group(name, [d.key for d in devices])
         if not self.store.error:
-            self.layouts = self.store.load_layouts()
+            self.groups = self.store.load_groups()
 
-    def forget_layout(self, name):
-        self.store.forget_layout(name)
+    def forget_group(self, name):
+        self.store.forget_group(name)
         if not self.store.error:
-            self.layouts = self.store.load_layouts()
+            self.groups = self.store.load_groups()
         self.refilter()
 
     # -- marks --------------------------------------------------------------------

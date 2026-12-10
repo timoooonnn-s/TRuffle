@@ -15,7 +15,28 @@ import threading
 import time
 
 MAX_CLIENTS = 11
-TICKET_LIFETIME = 15                     # seconds: a pane fetches its login immediately
+# Seconds a ticket stays good.  A pane fetches its login at once, but nine cold Python
+# starts on a loaded jump host (truffle in a shared NFS folder) need more than a moment -
+# and a pane that misses its window asks for the password itself.
+TICKET_LIFETIME = 30
+# The answer to a ticket whose pane TRuffle has not bound yet.  The pane RETRIES on it
+# (pane.fetch_login), so the two sides share the constant instead of matching a string.
+ERR_UNBOUND = "ERR unbound ticket"
+
+
+def pane_alive(pid):
+    """Is the process tmux started for this pane still running?  An unbound ticket (pid
+    None) counts as alive - TRuffle has not reported the pane yet.  Signal 0 only asks the
+    kernel; pid 0 would ask about our whole process group, so it never gets that far."""
+    if not pid:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass                     # EPERM: it is there, just not ours any more
+    return True
 
 
 def peer_identity(conn):
@@ -142,8 +163,11 @@ class Handover(object):
         # fails returns None too, so `None != None` let the check pass and handed the login
         # to a process tmux never started (a same-user process that connects, forks and
         # exits).  Outside the lock: the parent lookup runs `ps` on macOS.
+        #
+        # Not counted as a refusal: the pane TRuffle is still binding retries on this
+        # answer, and every retry would otherwise end up in the user's REFUSED line.
         if expected is None:
-            return self._refuse("ticket for %s is not bound to a pane yet" % host, "ERR unbound ticket")
+            return ERR_UNBOUND
         if pid is None or (pid != expected and parent_pid(pid) != expected):   # ps only when needed
             return self._refuse("pid %s is not the pane for %s" % (pid, host), "ERR wrong process")
         with self.lock:
@@ -169,16 +193,29 @@ class Handover(object):
 
     @property
     def pending(self):
+        """Tickets that could still be fetched - what `wait` waits for.  Gone are the
+        expired ones and the ones whose pane has died: neither is ever going to ask."""
+        now = time.time()
         with self.lock:
-            return any(not e["fetched"] for e in self.tickets.values())
+            return any(not e["fetched"] and now - e["created"] <= TICKET_LIFETIME
+                       and pane_alive(e["pid"]) for e in self.tickets.values())
 
     def wait(self, deadline=TICKET_LIFETIME):
-        """Give the panes their short window to fetch the login.  Returns True if all
-        of them did; after this the socket is no longer needed."""
+        """Give the panes their window to fetch the login, and say whether every one of
+        them did.  Ends as soon as no ticket can be fetched any more: a pane that died
+        before asking costs a moment, and only one we are still waiting for costs the
+        ticket lifetime.  After this the socket is no longer needed."""
         end = time.time() + deadline
         while self.pending and time.time() < end:
             time.sleep(0.05)
-        return not self.pending
+        with self.lock:
+            return all(e["fetched"] for e in self.tickets.values())
+
+    def unfetched_hosts(self):
+        """The devices whose pane never came for its login - it asked you for the password
+        itself, and with nine panes open "some panes" is not something you can act on."""
+        with self.lock:
+            return [e["host"] for e in self.tickets.values() if not e["fetched"]]
 
     def take_refusals(self):
         with self.lock:

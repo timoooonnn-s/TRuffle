@@ -66,6 +66,26 @@ def fit_widths(widths, available, minimum=6):
     return widths
 
 
+def fit_hints(hints, room, gap, marker=0):
+    """The key hints that fit in `room` columns with `gap` between them, and whether any
+    had to go.  Too many: the ones in the MIDDLE go, because the first (what this screen
+    does) and the last (the way out) are the two you cannot do without.  `marker`: columns
+    kept free for the sign that some are missing - charged only when some are.
+
+    Dropping from the END is what the footer used to do, and it silently swallowed `^C
+    quit` the moment `^P` was added (user, 2026-12-08)."""
+    hints = list(hints)
+
+    def width(some):
+        return sum(len(key) + len(label) + gap for key, label in some) - gap if some else 0
+
+    if width(hints) <= room:
+        return hints, False
+    while len(hints) > 2 and width(hints) + marker > room:
+        del hints[-2]
+    return hints, True
+
+
 def wrap_lines(lines, width):
     """Hard-wrap lines at width (a terminal does not break at words either)."""
     out = []

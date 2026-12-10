@@ -30,6 +30,13 @@ def minutes_text(minutes):
     return "%d min" % minutes
 
 
+# The logins TRuffle can hold: attribute -> what every message calls it.  Everything that
+# reports or drops them walks this, instead of naming the three one by one three times over.
+SLOTS = (("own", "password"),
+         ("local", "local account"),
+         ("server", "terminal server account"))
+
+
 class Login(object):
     """One user name and password (None = you type it at the prompt), and when it was typed."""
 
@@ -64,64 +71,50 @@ class Credentials(object):
         self.server = Login(user, password)
         self.last_server_user = user
 
+    def held_logins(self):
+        """[(slot, label, user)] of what is held right now, in SLOTS order - for the
+        Ctrl-G rows that drop one of them."""
+        return [(slot, label, getattr(self, slot).user)
+                for slot, label in SLOTS if getattr(self, slot) is not None]
+
     @property
     def held(self):
-        return self.own is not None or self.local is not None or self.server is not None
+        return bool(self.held_logins())
 
-    def held_names(self):
-        """What is held right now, in the same words `expire` reports: ["password",
-        "local account", "terminal server account"] - for the texts that name them."""
-        return (["password"] * (self.own is not None) + ["local account"] * (self.local is not None)
-                + ["terminal server account"] * (self.server is not None))
-
-    def forget(self):
-        self.own = self.local = self.server = None
+    def forget(self, slot=None):
+        """Drop the login in `slot`, or every one of them.  Returns the names of what
+        went: one mistyped login used to cost you all three (user, 2026-12-08)."""
+        gone = []
+        for name, label in SLOTS:
+            if (slot is None or slot == name) and getattr(self, name) is not None:
+                setattr(self, name, None)
+                gone.append(label)
+        return gone
 
     def forget_login(self, login):
-        """Drop this one login, whichever it is - it was refused."""
-        if login is self.own:
-            self.own = None
-        if login is self.local:
-            self.local = None
-        if login is self.server:
-            self.server = None
+        """Drop this one login, whichever slot it sits in - it was refused."""
+        for slot, _ in SLOTS:
+            if getattr(self, slot) is login:
+                setattr(self, slot, None)
 
-    def forget_local_if_older(self, stamp):
-        """forget_if_older for a pane of a saved device that takes the local account (D56)."""
-        if self.local is not None and stamp >= self.local.typed_at:
-            self.local = None
-            return True
-        return False
-
-    def forget_server_if_older(self, stamp):
-        """forget_if_older for a pane on a terminal server that took its local account."""
-        if self.server is not None and stamp >= self.server.typed_at:
-            self.server = None
-            return True
-        return False
-
-    def forget_if_older(self, stamp):
-        """A tmux pane reported a wrong password at `stamp`: forget ours if it was typed
-        before that - then it was THIS password that failed.  Only ours goes: the local
-        accounts were not the ones refused (D54).  Returns True if forgotten."""
-        if self.own is not None and stamp >= self.own.typed_at:
-            self.own = None
+    def forget_if_older(self, stamp, slot="own"):
+        """A tmux pane reported a wrong login at `stamp`: forget the one in `slot` if it
+        was typed before that - then it was THIS one that failed.  Only that slot goes:
+        the other logins were not the ones refused (D54, D56).  True if forgotten."""
+        login = getattr(self, slot)
+        if login is not None and stamp >= login.typed_at:
+            setattr(self, slot, None)
             return True
         return False
 
     def expire(self, now=None):
-        """Forget what is older than the lifetime.  Returns the names of what went:
-        a subset of ["password", "local account", "terminal server account"]."""
+        """Forget what is older than the lifetime - each login on its own clock.  Returns
+        the names of what really went."""
         now = time.time() if now is None else now
         gone = []
-        if self.own is not None and creds_expired(now, self.own.typed_at, self.lifetime):
-            # Each login expires on its own clock, and `gone` has to name what really went
-            self.own = None
-            gone.append("password")
-        if self.local is not None and creds_expired(now, self.local.typed_at, self.lifetime):
-            self.local = None
-            gone.append("local account")
-        if self.server is not None and creds_expired(now, self.server.typed_at, self.lifetime):
-            self.server = None
-            gone.append("terminal server account")
+        for slot, label in SLOTS:
+            login = getattr(self, slot)
+            if login is not None and creds_expired(now, login.typed_at, self.lifetime):
+                setattr(self, slot, None)
+                gone.append(label)
         return gone

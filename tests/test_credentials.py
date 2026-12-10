@@ -40,16 +40,44 @@ class TestLocalAccountForDevices(unittest.TestCase):
         """Ctrl-G's row and the "... forgotten" message both name what is really held -
         the row used to read "held  + local account", with a dangling +."""
         c = credentials.Credentials(60)
-        self.assertEqual(c.held_names(), [])
+        self.assertEqual(c.held_logins(), [])
         c.set_local("labadmin", "lab123")
-        self.assertEqual(c.held_names(), ["local account"])
+        self.assertEqual(c.held_logins(), [("local", "local account", "labadmin")])
         c.set_own("timmy", "secret")
         c.set_server("labts", "lab123")
-        self.assertEqual(c.held_names(), ["password", "local account", "terminal server account"])
-        self.assertEqual(credentials.join_words(c.held_names()).capitalize(),
+        self.assertEqual([label for _, label, _ in c.held_logins()],
+                         ["password", "local account", "terminal server account"])
+        # `forget` reports in those same words, and it is what the message is built from
+        self.assertEqual(credentials.join_words(c.forget()).capitalize(),
                          "Password, local account and terminal server account")
         self.assertEqual(credentials.join_words(["password"]), "password")
         self.assertEqual(credentials.join_words([]), "")
+
+    def test_one_login_can_be_forgotten_on_its_own(self):
+        """User, 2026-12-08: Ctrl-G dropped all three, so one typo meant typing all three
+        again.  Each slot goes alone, and `forget` names what really went."""
+        c = credentials.Credentials(60)
+        c.set_own("timmy", "secret")
+        c.set_local("labadmin", "typo")
+        c.set_server("labts", "lab123")
+        self.assertEqual(c.forget("local"), ["local account"])
+        self.assertIsNone(c.local)
+        self.assertIsNotNone(c.own)
+        self.assertIsNotNone(c.server)
+        self.assertEqual(c.last_local_user, "labadmin")          # pre-filled when it is asked again
+        self.assertEqual(c.forget("local"), [])                  # already gone: nothing went
+        self.assertEqual(c.forget(), ["password", "terminal server account"])
+        self.assertFalse(c.held)
+
+    def test_the_rows_that_drop_a_login_name_the_user_it_logs_in_as(self):
+        """Which one you mistyped is the question Ctrl-G has to answer, so each row carries
+        its slot (for the key) and its user name (to tell them apart)."""
+        c = credentials.Credentials(60)
+        self.assertEqual(c.held_logins(), [])
+        c.set_server("labts", "lab123")
+        c.set_own("timmy", "secret")
+        self.assertEqual(c.held_logins(), [("own", "password", "timmy"),
+                                           ("server", "terminal server account", "labts")])
 
     def test_refused_it_goes_alone(self):
         c = credentials.Credentials(60)
@@ -87,8 +115,8 @@ class TestLocalAccountForDevices(unittest.TestCase):
         c = credentials.Credentials(60)
         c.set_own("timmy", "secret")
         c.set_local("labadmin", "lab123")
-        self.assertFalse(c.forget_local_if_older(c.local.typed_at - 1))
-        self.assertTrue(c.forget_local_if_older(c.local.typed_at))
+        self.assertFalse(c.forget_if_older(c.local.typed_at - 1, "local"))
+        self.assertTrue(c.forget_if_older(c.local.typed_at, "local"))
         self.assertIsNone(c.local)
         self.assertIsNotNone(c.own)
 
@@ -117,8 +145,8 @@ class TestTerminalServerAccount(unittest.TestCase):
         c = credentials.Credentials(600)
         c.set_own("timmy", "secret")
         c.set_server("labts", "wrong")
-        self.assertFalse(c.forget_server_if_older(c.server.typed_at - 5))     # typed again since
-        self.assertTrue(c.forget_server_if_older(c.server.typed_at + 1))
+        self.assertFalse(c.forget_if_older(c.server.typed_at - 5, "server"))     # typed again since
+        self.assertTrue(c.forget_if_older(c.server.typed_at + 1, "server"))
         self.assertIsNone(c.server)
         self.assertIsNotNone(c.own)                  # your RADIUS password was not the wrong one
 

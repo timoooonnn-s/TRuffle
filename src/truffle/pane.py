@@ -8,10 +8,11 @@ saved device that takes the device's local account or a manual login (D56), with
 
 import json
 import os
+import time
 
 from .connect import pause_on_failure, record_attempt, ssh_flow
 from .console import ConsoleLogin, console_user
-from .handover import handover_request
+from .handover import ERR_UNBOUND, handover_request
 from .inventory import valid_host
 from .results import Results
 from .state import UserState
@@ -19,10 +20,22 @@ from .terminal import CHARSETS, Notes
 from .tmux import pane_logged_in, record_pane
 
 
-def fetch_login(socket_path, ticket):
+BIND_WAIT = 2.0          # seconds we keep asking while the ticket is not bound yet
+
+
+def fetch_login(socket_path, ticket, wait=BIND_WAIT):
     """The login from TRuffle: {"user", "password"} and, for a console pane, "switch_user" /
-    "switch_password" (empty = you type it).  Raises OSError / ValueError / KeyError."""
-    answer = handover_request(socket_path, "GET %s" % ticket)
+    "switch_password" (empty = you type it).  Raises OSError / ValueError / KeyError.
+
+    tmux starts this pane before TRuffle has reported its process to the handover, so the
+    first ask can land on a ticket that is not bound yet (user, 2026-12-08: "the first one
+    didn't get the password").  That answer alone is retried - every other one is final."""
+    deadline = time.monotonic() + wait
+    while True:
+        answer = handover_request(socket_path, "GET %s" % ticket)
+        if answer != ERR_UNBOUND or time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
     if not answer.startswith("OK "):
         raise ValueError(answer)
     login = json.loads(answer[3:])
@@ -76,9 +89,14 @@ def pane_main(cfg, socket_path, ticket, host, name, console=None, server_mode="r
                       lambda r: record_attempt(store, Results(), host, name or host, r), back=close,
                       console=switch_login, on_start=lambda: pane_logged_in(pane))
     password = login = None        # the only copies of the logins this pane holds
-    # Done one way or another: this pane no longer holds up synchronized panes - a pane
-    # that never got in must not keep the others from going sync.
-    pane_logged_in(pane)
+    # Only a pane that GOT IN counts as in.  on_start already said so from a thread, which
+    # a pane exiting right after can cut short, so it is said once more here.  A pane that
+    # failed stays SILENT while it sits at "press any key": counting it as in turned
+    # synchronized panes on over it, and the password typed by hand for the switch that
+    # refused it then went into the live device as well (user, 2026-12-10, twice).  It says
+    # so on its way out instead - see the end of this function.
+    if result.started:
+        pane_logged_in(pane)
     if result.auth_failed:
         # Tell TRuffle too, so it drops the password instead of spending it on the
         # next device as well - the socket is already closed by now.
@@ -92,4 +110,9 @@ def pane_main(cfg, socket_path, ticket, host, name, console=None, server_mode="r
                   "Press any key to %s ..." % close)
     else:
         pause_on_failure(notes, label, result, close)
+    # On the way out: whatever happened here, this pane is not going to hold sync up any
+    # longer.  Said now and not above, because this pane is still in `list-panes` for the
+    # moment - so the last one standing turns sync on over the panes that DID get in,
+    # instead of leaving a four-pane session with sync off for good.
+    pane_logged_in(pane)
     return 0

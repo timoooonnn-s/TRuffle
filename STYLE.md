@@ -12,7 +12,7 @@ The code side lives in `PALETTE` in `truffle`. This page is the reference for bo
 | **Signal Blue** | `#1964dc` | 26 `#005fd7` | cursor block |
 | **Steel** | `#6487be` | 67 `#5f87af` | dialog window surface, secondary text, hints |
 | **Sky** | `#9bbdf5` | 111 `#87afff` | brand name, column headers, keys, idle input fields |
-| **Mist** | `#e6e9ff` | 189 `#d7d7ff` | active input field, frames, messages, sort arrow |
+| **Mist** | `#e6e9ff` | 189 `#d7d7ff` | active input field, frames, messages, selected row |
 | White | `#ffffff` | 231 | text on Truffle Blue / Steel |
 | Fade | `#949494` | 246 | everything behind an open dialog |
 
@@ -38,7 +38,7 @@ The code side lives in `PALETTE` in `truffle`. This page is the reference for bo
 - **Full-screen views** (ping, details, help) reuse the same top bar and footer.
 - **Symbols:** Unicode only for characters in common Windows terminal fonts:
   `─ │ ╭ ╮ ╰ ╯ ▌ ● › ‹ ▲ ▼ · ← → ↑ ↓ • …`. Every one has an ASCII fallback (`--ascii`).
-- **Text:** short, lower-case labels (`run`, `sort`, `export`). Column headers are UPPERCASE.
+- **Text:** short, lower-case labels (`ssh`, `ping`, `export`). Column headers are UPPERCASE.
   Messages start with `●`.
 
 ## Fallbacks

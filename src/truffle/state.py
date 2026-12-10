@@ -6,7 +6,8 @@
     authfail    time TAB host (from a tmux pane)
     saved       host TAB name TAB login [TAB user]   (your own devices: D55, D56;
                 host TAB name [TAB user] from 2.4.0 = radius, or manual as that user)
-    layouts     name TAB device key TAB device key ...   (saved pane layouts, ^P)
+    groups      name TAB device key TAB device key ...   (your groups, ^P; called
+                `layouts` up to 2.7.2, which is still read until `groups` exists)
 
 All TRuffle windows and tmux panes write here, so each read-change-write holds a lock (D45).
 """
@@ -20,15 +21,15 @@ import time
 from .results import CHECKED_STATES, KINDS, Results
 from .inventory import DEVICE_LOGINS, clean, typed_target
 
-LAYOUT_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
+GROUP_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 CONSOLE_MODES = ("radius", "local", "manual")      # the device behind a terminal server
 SERVER_MODES = ("radius", "local")                 # the terminal server itself (D54)
 
 
-def valid_layout_name(name):
+def valid_group_name(name):
     """What follows the @ in the search: letters, digits, - _ . - no spaces (a space
     would start the next search term)."""
-    return LAYOUT_NAME.match(name or "") is not None
+    return GROUP_NAME.match(name or "") is not None
 
 
 class UserState(object):
@@ -39,7 +40,7 @@ class UserState(object):
     MAX_RECENT = 200
     MAX_CONSOLE = 500
     MAX_SAVED = 1000
-    MAX_LAYOUTS = 100
+    MAX_GROUPS = 100
 
     def __init__(self, directory):
         self.dir = directory
@@ -206,30 +207,37 @@ class UserState(object):
             self._write("saved", [r.rstrip("\n") for r in self._read("saved")
                                   if r.rstrip("\n").split("\t")[1:2] != [name]])
 
-    # -- saved pane layouts (review 2026-12-06): a name for a set of devices, in pane order --
+    # -- groups (review 2026-12-06): a name for a set of devices, in pane order --
 
-    def load_layouts(self):
+    def _group_rows(self):
+        """The group rows: from `groups`, or - until that file exists - from the `layouts`
+        one TRuffle wrote up to 2.7.2, so an upgrade keeps your groups.  Which file is
+        read goes by EXISTENCE, not by content: an empty `groups` means you deleted the
+        last one, and falling back on empty brought every deleted group back."""
+        name = "groups" if os.path.exists(self._path("groups")) else "layouts"
+        return [row.rstrip("\n") for row in self._read(name)]
+
+    def load_groups(self):
         """{name: [device key, ...]} in the order they were saved; a row that names no
         device is skipped."""
-        layouts = {}
-        for row in self._read("layouts"):
-            parts = [clean(p) for p in row.rstrip("\n").split("\t")]
+        groups = {}
+        for row in self._group_rows():
+            parts = [clean(p) for p in row.split("\t")]
             keys = [k for k in parts[1:] if k]
-            if valid_layout_name(parts[0]) and keys:
-                layouts[parts[0]] = keys
-        return layouts
+            if valid_group_name(parts[0]) and keys:
+                groups[parts[0]] = keys
+        return groups
 
-    def save_layout(self, name, keys):
-        """Add one, or replace the layout of that name."""
+    def save_group(self, name, keys):
+        """Add one, or replace the group of that name."""
         with self._locked():
-            rows = [r.rstrip("\n") for r in self._read("layouts") if r.split("\t", 1)[0] != name]
+            rows = [r for r in self._group_rows() if r.split("\t", 1)[0] != name]
             entry = "\t".join([name] + [clean(k) for k in keys])
-            self._write("layouts", (rows + [entry])[-self.MAX_LAYOUTS:])
+            self._write("groups", (rows + [entry])[-self.MAX_GROUPS:])
 
-    def forget_layout(self, name):
+    def forget_group(self, name):
         with self._locked():
-            self._write("layouts", [r.rstrip("\n") for r in self._read("layouts")
-                                    if r.split("\t", 1)[0] != name])
+            self._write("groups", [r for r in self._group_rows() if r.split("\t", 1)[0] != name])
 
     # -- a wrong password seen by a tmux pane: TRuffle then wipes its copy (D26) --------
 

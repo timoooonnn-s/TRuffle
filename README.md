@@ -171,6 +171,8 @@ From top to bottom:
   - Letters matching the [search](#search) are underlined.
 - **Footer:** key hints, or a message for a few seconds. When `ESC` has something to undo, the first
   hint says what the next `ESC` does: `ESC clear search`, `ESC cancel ping`, `ESC clear 12 marks`.
+  A narrow terminal has room for only some of the hints: the ones in the **middle** go, so the first
+  one and `Ctrl-C quit` always stay, and a `…` at the end says some are missing. `help` lists them all.
 
 ## Keys
 
@@ -186,12 +188,12 @@ From top to bottom:
 | `Tab` / `Shift-Tab` | mark / unmark a device for [several at once](#several-devices-at-once-tmux) (`+`). Marks survive a new search; `is:marked` lists them |
 | `Ctrl-A` | mark **every device the search shows** - press it again to unmark them. Marks from other searches stay. An address you typed is not marked (`Ctrl-N` saves it first), like with `Tab` |
 | `Ctrl-E` | [export](#export) what the search shows, with the PING / SSH results, to a CSV in your home folder |
-| `Ctrl-P` | save the marked devices as a [layout](#saved-layouts); on `@name` alone with nothing marked: delete that layout |
+| `Ctrl-P` | **what you saved**: your [groups](#groups) and [your own devices](#devices-that-are-not-in-the-list) in one window (`Enter` shows one, `Del` forgets it). With 2+ marked: save them as a group |
 | `Ctrl-N` | on an address you typed: [save it](#devices-that-are-not-in-the-list) to your own list, with its login (radius / local / manual). On one of yours (`*`): change its name and login, or `Ctrl-D` forgets it (asks first) |
 | `Ctrl-T` | back into the running [tmux session](#several-devices-at-once-tmux) |
 | `Ctrl-b [` | in a tmux pane: [scroll back / copy](#scrolling-back-and-copying-in-a-pane) — tmux keeps that history, your terminal's scrollbar cannot reach it |
 | `Ctrl-K` | close the running tmux sessions (asks first) |
-| `Ctrl-G` | [settings](#settings) for this session: session log, debug log, forget password, log files |
+| `Ctrl-G` | [settings](#settings) for this session: session log, debug log, forget one login or all of them, log files |
 | `Ctrl-R` | reload the device list |
 | `Ctrl-L` | redraw the screen |
 | `Ctrl-C` | quit |
@@ -234,16 +236,15 @@ A plain word is cut into pieces, and **every piece must start a part of the name
 the separators `-` `.` `_` (also `/` `:` `@`) divide. So `ab12s34` finds `ab-12-s34-w4` (**ab**-**12**-**s34**),
 `bc01` finds `ber-core-01`, `s34` and `w4` find their part — but `b12`, `34` or `4` find nothing, because
 they start **inside** a part. Names that follow a strict scheme (`xx-00-s00-??`) only match where you
-meant them. The old, looser match is one `~` away: `~34` finds `s34`. The best matches come first and
-the matched letters are underlined. To match a **whole** name instead — a role, a position in
-your naming scheme — use a **pattern** with `*` and `?`.
+meant them. The best matches come first and the matched letters are underlined. To match a piece
+**inside** a part, or a **whole** name — a role, a position in your naming scheme — use a **pattern**
+with `*` and `?`.
 
 | You type | Shows |
 |---|---|
 | `w4`, `ber core` | a word from the start of a part. `s34` finds `ab-12-s34-w4`, `34` does not |
 | `ab12s34`, `bc01` | each piece starts a later part: `ab12s34` finds `ab-12-s34-w4`, `bc01` finds `ber-core-01`. A piece inside a part never matches, so `w4` does not find `wx-x4-sxx-xx` and `a4` does not find `ab-12-s34-w4` |
-| `~34`, `~b12` | the **loose** match: the first piece may sit inside a part (`~34` finds `s34`) |
-| `@core-ber` | a saved [layout](#saved-layouts): its devices, in pane order |
+| `@core-ber` | a saved [group](#groups): its devices, in pane order. `Ctrl-P` lists yours |
 | `'10.1.2` | exactly this text (a leading `'` also switches the splitting off) |
 | `*-l1`, `??-??-s??-w3` | **pattern:** `*` = anything, `?` = one character, matched against a **whole** column. This is how you filter by role: `*-l1` finds `ab-12-s34-l1` and **not** `...-l11`, which a plain word can't tell apart. A name like `sw1.example.net` also matches on just `sw1`, so you don't have to write `*-l1.*` |
 | `w3\|w4` | **either one.** Space stays AND, so OR goes inside one term: `ab-* w3\|w4` = site `ab` **and** (`w3` **or** `w4`). Works with fields too: `ping:up\|wait` |
@@ -345,24 +346,34 @@ ones it left out and **keeps those marked**, so the next `Enter` opens the rest.
 | log out of one device | `exit` in that pane; its pane closes |
 
 **Synchronized panes are on by themselves** - what you type goes to every pane - but only once **every
-pane is logged in** (or has given up). Before that, typing would go into another pane's password prompt,
-and nine refused logins on one RADIUS account is how it gets locked. The status bar shows `SYNC` while it
-is on; `Ctrl-b S` switches it (bound only if your tmux has nothing on `S` yet - otherwise the status bar
-names `Ctrl-b :setw synchronize-panes`). Sessions with a [console](#several-consoles-at-once) pane never
-go sync: a terminal-server line has a login of its own.
+pane is logged in**. Before that, typing would go into another pane's password prompt, and nine refused
+logins on one RADIUS account is how it gets locked. The status bar shows `SYNC` while it is on; `Ctrl-b S`
+switches it (bound only if your tmux has nothing on `S` yet - otherwise the status bar names
+`Ctrl-b :setw synchronize-panes`). Sessions with a [console](#several-consoles-at-once) pane never go
+sync: a terminal-server line has a login of its own.
 
-### Saved layouts
+A pane that **did not** get in - a refused login, a device that never answered - holds sync off while it
+sits there waiting for a key. That is deliberate: it is showing a `press any key` prompt, and the key
+that closes it would otherwise go into every live device as well. Close it and sync comes on over the
+panes that did get in.
+
+### Groups
 
 The same handful of devices every day? **Mark them** (in the order you want the panes), press **`Ctrl-P`**
-and give the set a name. From then on, typing **`@name`** in the search shows exactly those devices in
-that order, and **`Enter`** (ssh) opens them all in one tmux session - no marking. A device that is no
-longer in the list is named and left out; the others still open.
+and give the group a name.
 
-- `@name` also works as a filter like any other term: `@core-ber ping:down`, `-@core-ber`.
-- `@` alone with a name that does not exist lists yours.
-- `Ctrl-P` on `@name` with nothing marked deletes that layout (asks first); saving under an existing name
-  asks before it replaces it.
-- Layouts are yours alone (`layouts` in the state directory), up to 9 devices - one pane each.
+**`Ctrl-P`** with nothing marked lists **everything you saved** - your groups (`@`) and your own devices
+(`*`) in one window. It is always in the footer, because neither was findable before without knowing it
+was there. Pick one with the arrows and **`Enter`**: a group puts **`@name`** in the search and shows
+exactly those devices in pane order, so **`Enter`** again (ssh) opens them all in one tmux session - no
+marking. A device that is no longer in the list is named and left out; the others still open.
+
+- Typing `@name` in the search does the same without the window. `@name` also works as a filter like any
+  other term: `@core-ber ping:down`, `-@core-ber`.
+- `Del` forgets what is selected - a group, or one of your own devices (both ask first). Saving a group
+  under an existing name asks before it replaces it.
+- Groups are yours alone (`groups` in the state directory, `layouts` before v2.8), up to 9 devices -
+  one pane each.
 
 **TRuffle started inside tmux** uses your own tmux: it switches your client to the pane session instead of
 attaching a new one, so the way back is `Ctrl-b L` (the session you came from), not `Ctrl-b d` - that would
@@ -391,7 +402,7 @@ its sessions are alive, and names them again when you quit.
 visible to every user on the machine (`ps`) and cannot carry the password. Each pane gets a one-time ticket
 instead and fetches the login through a Unix socket in a private directory. Before answering, TRuffle asks
 the kernel who is connecting and replies only to **your own user** and to **the exact process tmux started**,
-once, within 15 seconds. The socket is deleted as soon as the panes have their login.
+once, within 30 seconds. The socket is deleted as soon as the panes have their login.
 Anything running as *your* user could still ask for it during those seconds — that is the trade-off of the
 single login. Set `tmux = no` if you would rather type the password per pane.
 
@@ -478,7 +489,7 @@ Press **Enter** (ssh) on a terminal server and TRuffle asks:
 - **Device login** (`←` `→` on the lines or on this row), only for the device behind it:
   - **radius**: your RADIUS login again.
   - **local**: the device's local account, for one that can't reach its RADIUS server. Asked
-    once, then kept in memory like your password (same lifetime, `Ctrl-G` `p` forgets it). The
+    once, then kept in memory like your password (same lifetime; `Ctrl-G` forgets it on its own). The
     top bar shows `local: <user>` while it is held.
   - **manual**: TRuffle logs you into the terminal server and wakes the line, you log in at the device.
 
@@ -572,7 +583,8 @@ that won't log in. **`Ctrl-G`** opens them without restarting TRuffle:
 |---|---|---|
 | `l` | Session log | start/stop recording ssh sessions to files ([details](#session-logging)), **including tmux panes that are already running**. Shows the folder while on - `~` for your home directory, and a path too long for the window keeps its end (`…/by-user/logs`) |
 | `d` | Debug log | start/stop recording what happens around each login ([details](#debug-log)). Shows the file while on |
-| `p` | Forget the stored password | drops it now, e.g. before you leave your desk — the [local accounts](#terminal-servers-console) too. Running sessions and tmux panes are untouched |
+| `1` `2` `3` | Forget **one** login | one row per login held, named by the user it logs in as: your password, the devices' [local account](#terminal-servers-console), a terminal server's. Mistyped one of them? Drop that one and keep the rest |
+| `p` | Forget all of them | drops every login held, e.g. before you leave your desk. Running sessions and tmux panes are untouched either way |
 | `f` | Log files of this session | lists every log file written since TRuffle started, with its [full path](#where-the-log-files-are) |
 | `ESC` | | close |
 
@@ -622,7 +634,7 @@ address in the search** and press **Enter**:
   | Login | who | asked |
   |---|---|---|
   | `radius` | your RADIUS login, like every device in the list (the default) | once, like always |
-  | `local` | the devices' **local account** - the same one a [console](#terminal-servers-console) uses for the device behind a terminal server | once, then kept like yours (`local: <user>` in the top bar, `Ctrl-G` `p` forgets it); a wrong one drops only it |
+  | `local` | the devices' **local account** - the same one a [console](#terminal-servers-console) uses for the device behind a terminal server | once, then kept like yours (`local: <user>` in the top bar, `Ctrl-G` forgets it on its own); a wrong one drops only it |
   | `manual` | ssh as the **User** line, you type the password at the device | never - nothing is kept |
 
   The User line is pre-filled with `user` from [`truffle.conf`](#configuration) (else your user

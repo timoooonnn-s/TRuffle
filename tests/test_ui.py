@@ -280,10 +280,50 @@ class TestPaste(unittest.TestCase):
 
 class TestKeys(unittest.TestCase):
     def test_escape_sequences(self):
-        cases = {"": "ESC", "[A": "UP", "OA": "UP", "[11~": "F1", "OP": "F1", "[[E": "F5",
-                 "[17~": "F6", "[1;5A": "UP", "[15;2~": "F5", "[5~": "PGUP", "[Z": "BTAB", "[999~": None}
+        cases = {"": "ESC", "[A": "UP", "OA": "UP", "[1;5A": "UP", "[5~": "PGUP", "[6~": "PGDN",
+                 "[3~": "DELETE", "[Z": "BTAB", "[H": "HOME", "[999~": None, "[11~": None}
         for seq, key in cases.items():
             self.assertEqual(keys.parse_escape_sequence(seq), key, seq)
+
+
+class TestFooterHints(unittest.TestCase):
+    """The footer dropped hints from the END and said nothing about it, so adding `^P`
+    silently cost `^C quit` on a standard 80-column PuTTY (user, 2026-12-08)."""
+
+    FOOTER = [("Enter", "run"), ("←→", "command"), ("Tab", "mark"), ("^P", "yours"),
+              ("^A", "all"), ("^E", "export"), ("^G", "settings"), ("^C", "quit")]
+
+    def fit(self, hints, room):
+        shown, dropped = draw.fit_hints(hints, room, 3, marker=3)
+        return [key for key, _ in shown], dropped
+
+    def test_everything_fits_on_a_wide_terminal(self):
+        keys, dropped = self.fit(self.FOOTER, 120)
+        self.assertEqual(keys, [k for k, _ in self.FOOTER])
+        self.assertFalse(dropped)
+
+    def test_the_first_and_the_way_out_survive_a_narrow_one(self):
+        for room in (76, 60, 40, 20):
+            keys, dropped = self.fit(self.FOOTER, room)
+            self.assertEqual(keys[0], "Enter", room)
+            self.assertEqual(keys[-1], "^C", room)
+            self.assertTrue(dropped, room)
+
+    def test_the_marker_does_not_push_the_row_past_its_room(self):
+        """It is charged only when something is dropped - a set that fits exactly must not
+        lose a hint to make space for a marker that is never drawn."""
+        def width(hints):
+            return sum(len(key) + len(label) + 3 for key, label in hints) - 3
+
+        exact = width(self.FOOTER)
+        self.assertEqual(draw.fit_hints(self.FOOTER, exact, 3, marker=3), (self.FOOTER, False))
+        shown, dropped = draw.fit_hints(self.FOOTER, exact - 1, 3, marker=3)
+        self.assertTrue(dropped)
+        self.assertLessEqual(width(shown) + 3, exact - 1)        # the marker fits as well
+
+    def test_two_hints_are_never_dropped(self):
+        keys, _ = self.fit(self.FOOTER, 1)
+        self.assertEqual(keys, ["Enter", "^C"])
 
 
 class TestDrawingHelpers(unittest.TestCase):
@@ -406,22 +446,22 @@ class TestSwitchList(TempDir):
 
 
 class TestLayoutsInTheList(TempDir):
-    def test_a_layout_names_its_devices_and_what_is_gone(self):
+    def test_a_group_names_its_devices_and_what_is_gone(self):
         lst = TestSwitchList.make(self)
         lst.set_query("cd")
         lst.toggle_mark(lst.selected())
         lst.set_query("ab-1")
         lst.toggle_mark(lst.selected())
-        lst.save_layout("pair", lst.marked_devices())
+        lst.save_group("pair", lst.marked_devices())
         lst.set_query("@pair")
-        self.assertEqual(lst.layout(), "pair")
+        self.assertEqual(lst.group(), "pair")
         self.assertEqual([d.name for d in lst.view], ["cd-1", "ab-1"])            # pane order
-        lst.store.save_layout("pair", ["cd-1", "gone-9", "ab-1"])
+        lst.store.save_group("pair", ["cd-1", "gone-9", "ab-1"])
         lst.load()
-        devices, missing = lst.layout_devices("pair")
+        devices, missing = lst.group_devices("pair")
         self.assertEqual(([d.name for d in devices], missing), (["cd-1", "ab-1"], ["gone-9"]))
-        lst.forget_layout("pair")
-        self.assertIsNone(lst.layout())
+        lst.forget_group("pair")
+        self.assertIsNone(lst.group())
         self.assertEqual(lst.view, [])
 
 
@@ -540,8 +580,8 @@ class TestPaneSessions(unittest.TestCase):
         tmux.tmux_try = lambda *args: alive.remove(args[-1][1:]) if args[0] == "kill-session" else None
         try:
             panes = tmux.PaneSessions()
-            panes.add("truffle-1", {}, "u")
-            panes.add("truffle-2", {}, "u")
+            panes.add("truffle-1", {}, lambda target: "u")
+            panes.add("truffle-2", {}, lambda target: "u")
             alive.remove("truffle-1")
             self.assertEqual(panes.refresh(), ["truffle-2"])     # e.g. Ctrl-T
             self.assertEqual(panes.take_ended(), ["truffle-1"])

@@ -1,4 +1,4 @@
-"""The dialog windows: login, terminal-server line, your own devices, layouts, settings.  Each one draws on a
+"""The dialog windows: login, terminal-server line, your own devices, groups, settings.  Each one draws on a
 Screen, reads keys until it is done and returns what was chosen - no TRuffle state."""
 
 import os
@@ -8,7 +8,7 @@ from ..config import valid_user
 from ..console import console_user, parse_console_lines
 from ..credentials import minutes_text
 from ..inventory import DEVICE_LOGINS, clean
-from ..state import CONSOLE_MODES, SERVER_MODES, valid_layout_name
+from ..state import CONSOLE_MODES, SERVER_MODES, valid_group_name
 from .draw import fit, put, short_path
 
 
@@ -378,20 +378,83 @@ def settings_window(screen, rows):
     return screen.read_key(-1)
 
 
-LAYOUT_NOTE = "Type @name in the search to bring it back; Enter there opens them all in tmux."
+GROUP_NOTE = "^P lists what you saved; @name in the search finds a group too. Enter opens them all in tmux."
+# What `saved_picker` says when you have saved nothing at all: the two ways to put
+# something in it, because an empty window that only says "empty" teaches nobody.
+SAVED_EMPTY = ("Nothing saved yet.", "",
+               "A group is a set of devices you open together, one tmux pane each:",
+               "mark 2 or more with Tab, then ^P.",
+               "",
+               "A device of your own is an address that is not in the list:",
+               "type it in the search, then ^N.")
+# The marks the search and the device list already use for the two kinds.
+SAVED_MARKS = {"group": "@", "device": "*"}
 
 
-def layout_dialog(screen, devices, name="", existing=(), error=None):
-    """Save the marked devices as a pane layout (^P): ask its name.  devices: their names
-    in pane order; existing: the layouts you have.  Returns the name, or None on ESC."""
+def saved_picker(screen, rows, at=0):
+    """^P with no marks: what you saved - your groups (@) and your own devices (*), in
+    one window, because neither was findable without knowing it was there (user,
+    2026-12-08).  rows: [(kind, name, detail), ...], kind "group" or "device".  Returns
+    ("open" | "delete", kind, name), or None on ESC."""
+    scr, th, sym = screen.scr, screen.th, screen.sym
+    at = max(0, min(at, len(rows) - 1))
+    while True:
+        h, w = scr.getmaxyx()
+        bw = min(76, w - 6)
+        if not rows:
+            lines = [line for text in SAVED_EMPTY for line in wrapped(text, bw - 6)]
+            y0, x0 = screen.draw_window("Yours", "", len(lines) + 5, bw)
+            for i, line in enumerate(lines):
+                put(scr, y0 + 2 + i, x0 + 3, line, th.win_label if i == 0 else th.win_hint)
+            screen.draw_keys(y0 + len(lines) + 3, x0 + 3, (("ESC", "close"),), right=x0 + bw - 2)
+            scr.refresh()
+            if screen.read_key(-1) != "RESIZE":
+                return None
+            continue
+        shown = max(1, min(len(rows), h - 8))
+        top = max(0, min(at - shown + 1, len(rows) - shown)) if at >= shown else 0
+        name_w = min(24, max(len(name) for _, name, _ in rows) + 2)
+        groups = sum(1 for kind, _, _ in rows if kind == "group")
+        y0, x0 = screen.draw_window("Yours", "%d group%s, %d device%s"
+                                    % (groups, "" if groups == 1 else "s",
+                                       len(rows) - groups, "" if len(rows) - groups == 1 else "s"),
+                                    shown + 5, bw)
+        for i, (kind, name, detail) in enumerate(rows[top:top + shown]):
+            y, selected = y0 + 2 + i, top + i == at
+            # "@ber-core  ber-core-01, ber-core-02" or "*sw1  10.1.2.3"
+            text = "%s  %s" % (fit(SAVED_MARKS[kind] + name, name_w, sym["more"]), detail)
+            put(scr, y, x0 + 2, " " + fit(text, bw - 6, sym["more"]) + " ",
+                th.field if selected else th.win_hint)
+        screen.draw_keys(y0 + shown + 3, x0 + 3, (("Enter", "show"), ("Del", "forget"), ("ESC", "close")),
+                         right=x0 + bw - 2)
+        scr.refresh()
+        key = screen.read_key(-1)
+        if key == "ESC":
+            return None
+        kind, name, _ = rows[at]
+        if key == "ENTER":
+            return ("open", kind, name)
+        # Not Backspace: it means "back" in every other window of TRuffle, and here it
+        # offered to delete what was selected instead.
+        if key == "DELETE":
+            return ("delete", kind, name)
+        if key in ("UP", "BTAB"):
+            at = (at - 1) % len(rows)
+        elif key in ("DOWN", "TAB"):
+            at = (at + 1) % len(rows)
+
+
+def group_dialog(screen, devices, name="", existing=(), error=None):
+    """Save the marked devices as a group (^P): ask its name.  devices: their names
+    in pane order; existing: the groups you have.  Returns the name, or None on ESC."""
     scr, th, sym = screen.scr, screen.th, screen.sym
     while True:
         bw = min(66, scr.getmaxyx()[1] - 6)
         listed = wrapped(", ".join(devices), bw - 6)[:3]
         yours = wrapped("Yours: " + ", ".join(existing), bw - 6)[:2] if existing else []
-        note = wrapped(LAYOUT_NOTE, bw - 6)
+        note = wrapped(GROUP_NOTE, bw - 6)
         bh = 9 + len(listed) + len(yours) + len(note)
-        y0, x0 = screen.draw_window("Save layout", "%d devices, in this pane order" % len(devices), bh, bw)
+        y0, x0 = screen.draw_window("Save group", "%d devices, in this pane order" % len(devices), bh, bw)
         y = y0 + 2
         for line in listed:
             put(scr, y, x0 + 3, line, th.win_hint)
@@ -414,11 +477,11 @@ def layout_dialog(screen, devices, name="", existing=(), error=None):
         if key == "ESC":
             return None
         if key == "ENTER":
-            if not valid_layout_name(name):
+            if not valid_group_name(name):
                 error = "Letters, digits and - _ . only, up to 32 - it follows the @ in the search."
             else:
                 return name
         else:
-            edited = edit_field(name, key, keep=lambda c: valid_layout_name(c), limit=32)
+            edited = edit_field(name, key, keep=lambda c: valid_group_name(c), limit=32)
             if edited is not None:
                 name, error = edited, None

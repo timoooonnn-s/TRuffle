@@ -232,19 +232,32 @@ def pane_command(cfg, socket_path, ticket, host, name, console=None, login="radi
     return " ".join(shlex.quote(a) for a in argv)
 
 
-def open_panes(cfg, targets, handover, mode=None, server_mode="radius", local_user=None):
+def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=None):
     """Create a tmux session with one pane per PaneTarget (a bare device is an ssh pane).
     mode / server_mode: the device and terminal-server login of the console panes;
-    local_user: of the local account, for saved devices that take it (D56).  Returns the session name and
-    {pane id: target} - the pane title cannot be trusted for that, a device can set it."""
+    users: the ssh user of each held login, {"radius": ..., "local": ..., "server": ...}.
+    Returns the session name and {pane id: target} - the pane title cannot be trusted for
+    that, a device can set it.
+
+    Every pane is told the user it logs in as, not only the ones with a login of their own
+    (D56): a pane whose ticket does not reach it asks for the password itself, and without
+    the user it asked for the account the jump host runs as instead of yours."""
     session = free_session_name()
     panes = {}
     targets = [t if isinstance(t, PaneTarget) else PaneTarget(t) for t in targets]
 
+    held = users or {}
+
     def start(target, *where):
         dev = target.dev
         login = "radius" if target.console else dev.login
-        user = {"local": local_user, "manual": dev.user}.get(login)
+        if target.console:
+            # the console pane logs in at the terminal server, as whoever that one takes
+            user = held.get("server" if server_mode == "local" else "radius")
+        elif login == "manual":
+            user = dev.user
+        else:
+            user = held.get(login)
         ticket = handover.issue(dev.host, switch=target.console, login=login, user=user)
         command = pane_command(cfg, handover.path, ticket, dev.host, dev.name,
                                (target.line, mode, server_mode) if target.console else None, login, user)
@@ -309,10 +322,9 @@ class PaneSessions(object):
         self.ended = []                # ours that ended, not yet reported (take_ended)
         self.checked_at = 0.0
 
-    def add(self, session, panes, user):
-        """panes: {pane id: PaneTarget}; user: the ssh user, or a function target -> user."""
+    def add(self, session, panes, user_for):
+        """panes: {pane id: PaneTarget}; user_for: target -> the ssh user of its pane."""
         self.mine.append(session)
-        user_for = user if callable(user) else (lambda target: user)
         self.panes[session] = dict((pane, (t, user_for(t))) for pane, t in panes.items())
 
     def consoles(self, sessions):

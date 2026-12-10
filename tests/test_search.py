@@ -164,25 +164,25 @@ class TestPatternAndOrSearch(unittest.TestCase):
 
 
 class TestLayoutSearch(unittest.TestCase):
-    """@name: the devices of a saved pane layout, in its own order (review 2026-12-06)."""
+    """@name: the devices of a group, in its own order (review 2026-12-06)."""
 
     def setUp(self):
         self.devices = TestSearchSort().devices([("ab-12-s34-w3", "10.0.0.1"), ("ab-12-s34-w4", "10.0.0.2"),
                                                  ("cd-56-s78-l1", "10.0.0.3")])
-        self.layouts = {"Core": ["cd-56-s78-l1", "ab-12-s34-w3"]}
+        self.groups = {"Core": ["cd-56-s78-l1", "ab-12-s34-w3"]}
 
     def names(self, query):
-        view = search.filter_devices(self.devices, query, layouts=self.layouts)
-        return [d.name for d in search.default_order(view, query, {}, layouts=self.layouts)]
+        view = search.filter_devices(self.devices, query, groups=self.groups)
+        return [d.name for d in search.default_order(view, query, {}, groups=self.groups)]
 
-    def test_a_layout_in_its_own_order(self):
+    def test_a_group_in_its_own_order(self):
         self.assertEqual(self.names("@core"), ["cd-56-s78-l1", "ab-12-s34-w3"])       # case ignored
-        self.assertEqual(search.single_layout("@CORE", self.layouts), "Core")
+        self.assertEqual(search.single_group("@CORE", self.groups), "Core")
         self.assertEqual(self.names("@core ab"), ["ab-12-s34-w3"])                  # still narrows
         self.assertEqual(self.names("-@core"), ["ab-12-s34-w4"])
         self.assertEqual(self.names("@nosuch"), [])
         self.assertEqual(len(self.names("@")), 3)                                   # just started typing
-        self.assertIsNone(search.single_layout("@core ab", self.layouts))
+        self.assertIsNone(search.single_group("@core ab", self.groups))
 
 
 class TestFuzzyMatch(unittest.TestCase):
@@ -194,10 +194,7 @@ class TestFuzzyMatch(unittest.TestCase):
     def test_scores(self):
         exact = search.fuzzy_match("core", "ber-core-01")[0]
         split = search.fuzzy_match("bc01", "ber-core-01")[0]                       # b|c|01, all at starts
-        at_start = search.fuzzy_match("cor", "ber-core-01", loose=True)[0]         # 'core' begins here
-        mid_word = search.fuzzy_match("ore", "ber-core-01", loose=True)[0]         # sits inside 'core'
         self.assertGreater(exact, split)                                       # written together wins
-        self.assertGreater(at_start, mid_word)                                 # segment starts score higher
 
     def test_every_piece_starts_a_segment(self):
         """Review 2026-12-06: the names follow xx-00-s00-??, and a piece found INSIDE a
@@ -212,14 +209,13 @@ class TestFuzzyMatch(unittest.TestCase):
         self.assertIsNone(search.fuzzy_match("0.1", "10.1.2.3"))                    # inside '10'
         self.assertIsNotNone(search.fuzzy_match("1.2", "10.1.2.3"))                 # from a segment start
 
-    def test_the_tilde_brings_the_loose_match_back(self):
-        """~word: the old rule (D39) - the first piece anywhere inside a segment."""
-        self.assertIsNotNone(search.fuzzy_match("b12", "ab-12-s34-w4", loose=True))
-        self.assertIsNotNone(search.fuzzy_match("34", "ab-12-s34-w4", loose=True))
+    def test_a_piece_inside_a_segment_never_matches(self):
+        """The ~word escape hatch (D39) is gone: a piece buried in a segment finds nothing
+        now, whatever you put in front of it.  `*` is how you filter on those."""
         ds = TestSearchSort().devices([("ab-12-s34-w4", "10.0.0.1"), ("cd-56-s78-l1", "10.0.0.2")])
         self.assertEqual([d.name for d in search.filter_devices(ds, "34")], [])
-        self.assertEqual([d.name for d in search.filter_devices(ds, "~34")], ["ab-12-s34-w4"])
-        self.assertEqual(len(search.filter_devices(ds, "~")), 2)                # just started typing
+        self.assertEqual([d.name for d in search.filter_devices(ds, "~34")], [])
+        self.assertEqual([d.name for d in search.filter_devices(ds, "*s34*")], ["ab-12-s34-w4"])
 
     def test_a_word_may_only_be_split_at_the_separators(self):
         """The rule the whole search rests on: inside a segment the letters must be

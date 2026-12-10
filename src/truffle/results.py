@@ -13,8 +13,8 @@ STALE_SECONDS = 24 * 3600
 
 
 class Results(object):
-    """Results by kind and host.  `states[kind]` is {host: word} - the shape the search
-    and the sort read; `checked` and `detail` are keyed by (kind, host)."""
+    """Results by kind and host.  `states[kind]` is {host: word} - the shape the
+    search reads; `checked` and `detail` are keyed by (kind, host)."""
 
     def __init__(self):
         self.states = dict((kind, {}) for kind in KINDS)

@@ -136,7 +136,7 @@ message a client can send to claim a different identity, the way an HTTP client 
         1. the kernel says the caller's user ID is mine
         2. the ticket exists
         3. the ticket has never been used before
-        4. the ticket is less than 15 seconds old
+        4. the ticket is less than 30 seconds old
         5. the kernel says the caller's process ID is the process
            tmux reported for THAT ticket (or its direct parent)
         |
@@ -165,7 +165,7 @@ handed over too - by exactly the same ticket, under exactly the same five condit
   account: a console pane gets it *in place of* your login, an ssh pane never sees it;
 - the pane's command line carries the line number and the *choices* (`--pane-console 7 local`,
   `--pane-server-login local`), never an account or a password;
-- nothing else changes: one use, 15 seconds, your user, the exact process tmux started.
+- nothing else changes: one use, 30 seconds, your user, the exact process tmux started.
 
 A device you saved yourself with the login **`local`** (since 2.5, D56) takes the switches' local
 account - the one the console window uses. Its pane's ticket carries **that** login *in place of*
@@ -173,6 +173,11 @@ yours - decided by TRuffle from the saved device, never by the pane - and only t
 saved with **`manual`** (or typed as `user@address`) gets no password at all: its ticket holds only the
 user name, and you type the password in the pane. The command line gets the choice and the user name
 (`--pane-login local --pane-user admin`, as `ssh -l` would show it anyway), never a password.
+
+Since 2.8 **every** pane gets `--pane-user`, not only those two. It is what the pane logs in as when
+its ticket does not reach it: without it the pane fell back to the account the jump host runs as, so
+it asked you for the password of the wrong user. A user name on the command line is the one thing
+`ps` would show anyway (`ssh -l`); the password still only ever comes over the socket.
 
 What it does mean: during those seconds, the socket can hand out **two** secrets instead of one,
 and a local account is often shared between switches - so the same trade-off below applies to it.
@@ -208,7 +213,9 @@ pane**. TRuffle asked tmux "what is this pane's process ID?" and will only answe
 whose kernel-reported process ID matches. An attacker cannot present someone else's process
 ID — see point 4 above.  A ticket tmux has **not** reported a pane for yet is refused outright
 (`ERR unbound ticket`): there is no process ID to match, so no caller can be the right one, and TRuffle
-never waits for the binding to arrive.
+never waits for the binding to arrive. The pane itself asks again for a couple of seconds, because tmux
+starts it before TRuffle has reported its process ID — which moves the retry to the side that cannot
+gain anything by it, while every ask is still checked in full.
 
 For it to succeed, the attacker would have to *be* that pane process (or its parent) — which
 means already controlling your tmux server. At that point they are inside your session and can
@@ -303,7 +310,7 @@ check of who is connecting — is the same shape as tools you already rely on:
 |---|---|---|
 | `ssh-agent` | your unlocked SSH private keys | a Unix socket in a `0700` directory (`$SSH_AUTH_SOCK`) |
 | `gpg-agent` | your unlocked GPG keys | a Unix socket under `/run/user/<uid>` |
-| **TRuffle** | one password, for ~15 seconds | a Unix socket under `/run/user/<uid>`, plus a one-time ticket bound to the specific process |
+| **TRuffle** | one password, for ~30 seconds | a Unix socket under `/run/user/<uid>`, plus a one-time ticket bound to the specific process |
 
 If `ssh-agent` holding your private keys all day behind a socket is acceptable — and on every
 Linux workstation it is — then TRuffle holding one password behind the same mechanism *plus* a
@@ -314,10 +321,11 @@ a check `ssh-agent` does not make.
 
 ## What has been tested and what has not
 
-**Tested:** 14 automated tests cover the security properties directly, rather than assuming
+**Tested:** 16 automated tests cover the security properties directly, rather than assuming
 them — that a valid request works exactly once, that a reused ticket is refused, that a
 stolen ticket from the wrong process is refused, that an unknown ticket is refused, that an
-expired ticket is refused, that an unbound ticket is never answered, that the folder is `0700`
+expired ticket is refused, that an unbound ticket is never answered and that the pane's retry
+on it stops once the ticket dies, that the folder is `0700`
 and the socket has nothing for group or others, that closing really removes the socket so
 nothing can connect afterwards, and that the kernel user/process lookup genuinely works on this
 platform instead of silently failing open. Two further end-to-end tests drive the real program

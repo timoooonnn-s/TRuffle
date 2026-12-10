@@ -8,11 +8,12 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import unittest
 
 from support import PrivateTmux, args
-from truffle import config, handover, tmux
+from truffle import config, handover, pane, tmux
 from truffle.terminal import which
 
 
@@ -156,18 +157,71 @@ class HandoverTest(unittest.TestCase):
             self.assertEqual(self.ask(h, ticket), "ERR unbound ticket")
         finally:
             handover.parent_pid = parent_pid
-        self.assertTrue(any("not bound" in r for r in h.take_refusals()))
+        # NOT a refusal worth showing: the pane retries on this answer (pane.fetch_login),
+        # so recording it would fill the user's REFUSED line with its own retries.
+        self.assertEqual(h.take_refusals(), [])
         h.bind(ticket, os.getpid())
         self.assertTrue(self.ask(h, ticket).startswith("OK "))      # still usable afterwards
 
-    def test_a_ticket_bound_after_the_request_is_still_refused(self):
-        """The pane that lost the race asks the user for the password itself.  We do NOT
-        hold the request open waiting for the binding - that only widens the window."""
+    def test_the_pane_asks_again_until_its_ticket_is_bound(self):
+        """The bug of 2026-12-08 ("the first one didn't get the password"): tmux starts the
+        pane before TRuffle has bound its pid, and the pane asked exactly once - so it fell
+        back to asking the user.  It now keeps asking for a moment."""
         h = self.make()
         ticket = h.issue("10.0.0.1")
-        self.assertEqual(self.ask(h, ticket), "ERR unbound ticket")
+        threading.Timer(0.3, lambda: h.bind(ticket, os.getpid())).start()
+        self.assertEqual(pane.fetch_login(h.path, ticket)["user"], "timmy")
+
+    def test_the_pane_gives_up_when_the_ticket_is_never_bound(self):
+        """It must not wait for a binding that is not coming - then the user types the
+        password in the pane, which is the whole point of the fallback."""
+        h = self.make()
+        with self.assertRaises(ValueError):
+            pane.fetch_login(h.path, h.issue("10.0.0.1"), wait=0.2)
+
+    def test_a_ticket_bound_after_the_request_is_still_refused(self):
+        """We do NOT hold the request open waiting for the binding - that only widens the
+        window.  The pane ASKS AGAIN instead (pane.fetch_login), which is why the same
+        ticket has to work once the pid is there."""
+        h = self.make()
+        ticket = h.issue("10.0.0.1")
+        self.assertEqual(self.ask(h, ticket), handover.ERR_UNBOUND)
         h.bind(ticket, os.getpid())                   # tmux reports the pid a moment later
         self.assertTrue(self.ask(h, ticket).startswith("OK "))   # a later, bound ask works
+
+    # -- waiting for the panes ----------------------------------------------
+
+    def test_a_dead_pane_does_not_hold_the_wait_open(self):
+        """TRuffle's screen is frozen while this runs, so a pane that died before asking
+        must cost a moment and not the whole ticket lifetime."""
+        h = self.make()
+        gone = subprocess.Popen([sys.executable, "-c", ""])
+        gone.wait()                                   # its pid is now a dead one
+        h.bind(h.issue("10.0.0.1"), gone.pid)
+        start = time.time()
+        self.assertFalse(h.wait(deadline=handover.TICKET_LIFETIME))
+        self.assertLess(time.time() - start, 2)
+        self.assertFalse(h.pending)
+
+    def test_an_unbound_ticket_is_still_waited_for(self):
+        """Not bound yet means TRuffle has not reported the pane, not that it is dead -
+        giving up here would undo the retry the pane depends on."""
+        h = self.make()
+        h.issue("10.0.0.1")
+        self.assertTrue(h.pending)
+        self.assertFalse(h.wait(deadline=0.2))
+
+    def test_the_hosts_that_never_fetched_are_named(self):
+        """"Some panes had to ask for the password themselves" is nothing you can act on
+        with nine panes open, so the message names the devices."""
+        h = self.make()
+        fetched, missed = h.issue("10.0.0.1"), h.issue("10.0.0.2")
+        h.bind(fetched, os.getpid())
+        self.assertTrue(self.ask(h, fetched).startswith("OK "))
+        self.assertEqual(h.unfetched_hosts(), ["10.0.0.2"])
+        h.bind(missed, os.getpid())
+        self.assertTrue(self.ask(h, missed).startswith("OK "))
+        self.assertEqual(h.unfetched_hosts(), [])
 
     # -- the files on disk --------------------------------------------------
 

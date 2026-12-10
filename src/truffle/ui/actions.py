@@ -65,11 +65,10 @@ class Actions(object):
             self.creds.set_server(*entered)
         return self.creds.server
 
-    def forget_logins(self, why):
-        """Ctrl-G p: every login held goes, so the message names every one of them - it
-        said "Password forgotten" while the local accounts went with it."""
-        gone = self.creds.held_names()
-        self.creds.forget()
+    def forget_logins(self, why, slot=None):
+        """Ctrl-G: drop the login in `slot`, or every one held.  The message names what
+        really went - it said "Password forgotten" while the local accounts went with it."""
+        gone = self.creds.forget(slot)
         self.message("%s forgotten (%s) - you will be asked again."
                      % (join_words(gone).capitalize() or "Nothing", why), seconds=15)
 
@@ -256,9 +255,12 @@ class Actions(object):
         except OSError as e:
             self.message("cannot open the login handover for the panes: %s" % e, error=True, seconds=15)
             return set()
+        # The user each login logs in as.  A pane that cannot fetch its ticket asks for the
+        # password itself, and has to ask for the right account (user, 2026-12-08).
+        users = dict((kind, login.user) for kind, login in
+                     (("radius", own), ("local", local), ("server", server)) if login is not None)
         try:
-            session, panes = open_panes(self.cfg, targets, handover, mode, server_mode,
-                                        local.user if local else None)
+            session, panes = open_panes(self.cfg, targets, handover, mode, server_mode, users)
         except TMUX_ERRORS + (ValueError,) as e:
             handover.close()
             self.message("tmux failed: %s" % e, error=True, seconds=15)
@@ -278,7 +280,8 @@ class Actions(object):
         self.message("Starting %d panes and logging them in ..." % len(targets), seconds=30)
         self.screen.backdrop()                         # the wait is short, but never silent
         self.screen.scr.refresh()
-        got_logins = handover.wait()                   # panes fetch immediately after they start
+        handover.wait()                                # panes fetch immediately after they start
+        asked_themselves = handover.unfetched_hosts()   # by host: a console's is its terminal server
         handover.close()                               # the socket is not needed any more
         refused = handover.take_refusals()
         error = self.enter(session)                    # also picks up what the panes wrote
@@ -300,8 +303,13 @@ class Actions(object):
         if consoles:
             what += " (%d console%s)" % (consoles, "" if consoles == 1 else "s")
         note = lead + "%s in tmux session %s" % (what, session)
-        if not got_logins:
-            note += " - some panes had to ask for the password themselves"
+        if asked_themselves:
+            # Named, not counted: with nine panes open "some panes" is nothing you can act
+            # on.  The device name, so a terminal server's lines read as the one server.
+            names = dict((t.dev.host, t.dev.name) for t in targets)
+            devices = sorted(set(names.get(host, host) for host in asked_themselves))
+            note += " - had to ask for the password: %s%s" % (
+                ", ".join(devices[:3]), " ..." if len(devices) > 3 else "")
         if left_out:
             note += " - NOT opened (%d panes at most), still marked: %s%s" % (
                 MAX_PANES, ", ".join(left_out[:3]), "..." if len(left_out) > 3 else "")
@@ -403,11 +411,11 @@ class Actions(object):
                 continue
             self.authfail_seen = stamp
             if host in self.local_servers:                 # a terminal server's local account (D54)
-                if self.creds.forget_server_if_older(stamp):
+                if self.creds.forget_if_older(stamp, "server"):
                     self.message("The terminal server's local account was forgotten (a tmux pane could not "
                                  "log in to %s) - you will be asked again." % host, seconds=15)
             elif host in self.local_hosts:                  # one of yours with the local account (D56)
-                if self.creds.forget_local_if_older(stamp):
+                if self.creds.forget_if_older(stamp, "local"):
                     self.message("The local account was forgotten (a tmux pane could not log in to %s) - "
                                  "you will be asked again." % host, seconds=15)
             elif self.creds.forget_if_older(stamp):          # it was THIS password that failed

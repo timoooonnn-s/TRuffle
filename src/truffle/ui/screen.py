@@ -7,7 +7,7 @@ import textwrap
 import time
 
 from .. import terminal
-from .draw import fit, put, wrap_lines
+from .draw import fit, fit_hints, put, wrap_lines
 from .keys import read_key
 from .theme import Theme
 
@@ -71,7 +71,7 @@ class Screen(object):
 
     # -- the frame --------------------------------------------------------------
 
-    def draw_frame(self, subtitle, right="", right_attr=None, hints=(), footer_right="", footer_attr=None,
+    def draw_frame(self, subtitle, right="", hints=(), footer_right="", footer_attr=None,
                    show_message=True):
         """Top bar + rule, footer rule + key hints or the message.  Shared by all screens."""
         scr, th, sym = self.scr, self.th, self.sym
@@ -79,7 +79,7 @@ class Screen(object):
         put(scr, 0, 2, "TRuffle", th.brand)
         put(scr, 0, 11, subtitle[:max(0, w - 14 - len(right))], th.brand_sub)
         if right:
-            put(scr, 0, max(0, w - len(right) - 2), right, th.info if right_attr is None else right_attr)
+            put(scr, 0, max(0, w - len(right) - 2), right, th.info)
         put(scr, 1, 0, sym["hline"] * w, th.rule)
         put(scr, h - 2, 0, sym["hline"] * w, th.rule)
 
@@ -95,12 +95,13 @@ class Screen(object):
             put(scr, h - 1, 2, fit(text, room, sym["more"]).rstrip(), th.err if self.msg_error else th.msg)
             return
         x = 2
+        hints, dropped = fit_hints(hints, room - x, 3, marker=len(sym["more"]) + 2)
         for key, label in hints:
-            if x + len(key) + len(label) + 1 > room:
-                break
             put(scr, h - 1, x, key, th.key)
             put(scr, h - 1, x + len(key) + 1, label, th.hint)
             x += len(key) + len(label) + 3
+        if dropped:
+            put(scr, h - 1, x - 1, sym["more"], th.placeholder)       # help lists them all
 
     def draw_window(self, title, subtitle, bh, bw):
         """The backdrop slightly faded, then an empty framed window of bh x bw, centred,
@@ -133,16 +134,12 @@ class Screen(object):
 
     def draw_keys(self, y, x, keys, right=None):
         """A row of key hints inside a window: [("Enter", "OK"), ("ESC", "cancel")].
-        `right` is the first column the row may NOT reach - the window's frame.  Without
-        room for all of them the ones in the middle go: the first (what the window does)
-        and the last (ESC) are the two you cannot do without.  The row used to run straight
-        through the frame and out across the screen on a narrow terminal."""
+        `right` is the first column the row may NOT reach - the window's frame.  The row
+        used to run straight through the frame and out across the screen on a narrow
+        terminal; fit_hints says which of them fit."""
         keys = list(keys)
         if right is not None:
-            def width(hints):
-                return sum(len(k) + len(t) + 4 for k, t in hints) - 4
-            while len(keys) > 2 and x + width(keys) > right:
-                del keys[-2]
+            keys, _ = fit_hints(keys, right - x, 4)
         for key, label in keys:
             if right is not None and x + len(key) + 1 + len(label) > right:
                 return
@@ -181,12 +178,11 @@ class Screen(object):
                 offset = max(0, min(offset, max_off))
 
                 scr.erase()
-                right, right_attr = "", None
                 position = ""
                 if len(rows) > body_h:
                     position = "%d-%d / %d" % (offset + 1, min(len(rows), offset + body_h), len(rows))
                 hints = [("ESC", "close"), (sym["ud"], "scroll"), ("PgUp PgDn", "page")]
-                self.draw_frame("%s %s" % (sym["gt"], title), right, right_attr, hints, position,
+                self.draw_frame("%s %s" % (sym["gt"], title), hints=hints, footer_right=position,
                                 show_message=False)
                 for i, segments in enumerate(rows[offset:offset + body_h]):
                     x = 3

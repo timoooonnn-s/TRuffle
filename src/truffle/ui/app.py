@@ -28,7 +28,7 @@ from ..state import UserState
 from ..terminal import which
 from ..tmux import MAX_PANES, PaneSessions
 from .actions import Actions
-from .dialogs import layout_dialog, save_dialog, settings_window
+from .dialogs import group_dialog, save_dialog, saved_picker, settings_window
 from .draw import fit, fit_widths, put, row_hint_slot, status_cell
 from .pages import COMMANDS, details_lines, help_lines, log_lines
 from .screen import Screen
@@ -44,6 +44,19 @@ PING_CONFIRM = 200    # pinging more devices than this at once asks first (D50)
 # screen symbols are set in truffle.conf only (D50: nobody switched them for an hour).
 TOGGLES = [("l", "Session log", "session_log"),
            ("d", "Debug log", "debug")]
+
+
+def login_rows(held):
+    """The Ctrl-G rows for the logins held, one each, keyed 1 2 3 and named by the user
+    they log in as: one mistyped login used to cost you all of them (user, 2026-12-08).
+    `p` still drops the lot - it only needs a row of its own once there is a lot."""
+    if not held:
+        return [("", "No login stored", "not held", "")]
+    rows = [(str(i), "Forget the %s" % label, "held", user)
+            for i, (_, label, user) in enumerate(held, 1)]
+    if len(held) > 1:
+        rows.append(("p", "Forget all of them", "held", ""))     # the rows above name them
+    return rows
 
 
 class App(object):
@@ -98,6 +111,8 @@ class App(object):
     # -- drawing --------------------------------------------------------------------
 
     def layout(self):
+        """Where the blocks of the main screen sit.  Nothing to do with a device group -
+        this is the screen's own layout."""
         h, w = self.screen.scr.getmaxyx()
         gap = 2 if h >= 22 else 1         # blank rows between the blocks when there is room
         y_tabs = 1 + gap
@@ -133,12 +148,12 @@ class App(object):
             right = "%d marked %s %s" % (len(lst.marked), sym["sep"], right)
         if self.panes.mine:
             right = "%d tmux %s %s" % (len(self.panes.mine), sym["sep"], right)
-        hints = [("Enter", "run"), (sym["lr"], "command"), ("Tab", "mark"), ("^A", "all"), ("^E", "export"),
+        # ^P always shows: what nobody can find does not get used (user, 2026-12-08)
+        hints = [("Enter", "run"), (sym["lr"], "command"), ("Tab", "mark"),
+                 ("^P", "save group" if len(lst.marked) >= 2 else "yours"), ("^A", "all"), ("^E", "export"),
                  ("^G", "settings"), ("^C", "quit")]
         if self.panes.mine:
-            hints[3:3] = [("^T", "back to tmux"), ("^K", "close tmux")]
-        if len(lst.marked) >= 2 or lst.layout():
-            hints.insert(1, ("^P", "save layout" if len(lst.marked) >= 2 else "delete layout"))
+            hints[4:4] = [("^T", "back to tmux"), ("^K", "close tmux")]
         dev = lst.selected()
         if dev is not None and dev.origin != "csv":
             hints.insert(0, ("^N", "save" if dev.origin == "typed" else "change"))
@@ -185,7 +200,7 @@ class App(object):
                 x += len(text)
         put(scr, y, x, " ", th.cursor)
         if not query:
-            put(scr, y, 7, "type to search %s ab12s34  *-w4  w3|w4  type:core  ping:down  -test" % sym["sep"],
+            put(scr, y, 7, "type to search %s ab12s34  @group  *-w4  w3|w4  type:core  ping:down  -test" % sym["sep"],
                 th.placeholder)
 
     def draw_table(self, y_head, h, w):
@@ -210,9 +225,9 @@ class App(object):
             if lst.load_error:
                 text, attr = lst.load_error, th.err
             elif lst.devices and lst.query.strip().startswith("@") and len(lst.query.split()) == 1:
-                text, attr = ("No layout '%s'  %s  %s" % (
-                    lst.query.strip(), sym["sep"], "yours: " + "  ".join("@" + n for n in lst.layouts)
-                    if lst.layouts else "mark 2+ devices with Tab, then ^P saves them as one"), th.placeholder)
+                text, attr = ("No group '%s'  %s  %s" % (
+                    lst.query.strip(), sym["sep"], "^P lists yours: " + "  ".join("@" + n for n in lst.groups)
+                    if lst.groups else "mark 2+ devices with Tab, then ^P saves them as one"), th.placeholder)
             elif lst.devices:
                 hint = field_hint(lst.query, lst.fields)
                 text, attr = "No device matches '%s'  %s  %s" % (
@@ -373,7 +388,7 @@ class App(object):
         elif key == "CTRL_N":
             self.own_device()
         elif key == "CTRL_P":
-            self.pane_layout()
+            self.groups()
         elif key == "CTRL_R":
             self.load()
             if not lst.load_error:
@@ -509,18 +524,18 @@ class App(object):
 
     def run_on_marks(self, command):
         """With 2+ usable marks ssh / ping act on them, whatever is selected (D38) - and
-        with none, on the layout the search is (@name).  False = the selected row is meant."""
+        with none, on the group the search is (@name).  False = the selected row is meant."""
         marked = [d for d in self.list.marked_devices() if valid_host(d.host)]
-        layout = self.list.layout() if not self.list.marked else None
+        group = self.list.group() if not self.list.marked else None
         missing = []
-        if layout is not None:
-            marked, missing = self.list.layout_devices(layout)
+        if group is not None:
+            marked, missing = self.list.group_devices(group)
             marked = [d for d in marked if valid_host(d.host)]
         if len(marked) < 2:
             return False
         if command == "ping":
             self.start_batch(marked)
-            self.layout_missing(layout, missing)
+            self.group_missing(group, missing)
             return True
         servers = [d for d in marked if is_console_server(self.cfg, d)]
         if servers:           # terminal servers among the marks: ask their lines (D51)
@@ -532,14 +547,14 @@ class App(object):
         for d in marked:
             if d.key in opened:
                 self.list.marked.pop(d.key, None)
-        self.layout_missing(layout, missing)
+        self.group_missing(group, missing)
         return True
 
-    def layout_missing(self, layout, missing):
-        """A layout names devices the list no longer has: say so after what opened."""
+    def group_missing(self, group, missing):
+        """A group names devices the list no longer has: say so after what opened."""
         if missing:
-            self.message("Layout @%s: %s no longer in the list - opened the others"
-                         % (layout, ", ".join(missing[:3]) + (" ..." if len(missing) > 3 else "")),
+            self.message("Group @%s: %s no longer in the list - opened the others"
+                         % (group, ", ".join(missing[:3]) + (" ..." if len(missing) > 3 else "")),
                          error=True, seconds=12)
 
     def ping(self, dev):
@@ -607,44 +622,84 @@ class App(object):
             self.message("Saved %s (%s, %s) to your devices - only you see it, ^N on it changes or forgets it"
                          % (name, dev.host, how), seconds=10)
 
-    def pane_layout(self):
-        """^P: the marked devices (2+) become a saved pane layout - @name in the search
-        brings them back, Enter there opens them in tmux.  On @name with no marks: delete it."""
+    def groups(self):
+        """^P: with 2+ marks, save them as a group (one tmux pane per device); otherwise
+        `saved_list`, everything you saved."""
         lst = self.list
         marked = lst.marked_devices()
         if len(marked) < 2:
-            name = lst.layout()
-            if name is None:
-                self.message("^P saves the marked devices as a layout - mark 2 or more with Tab first%s"
-                             % ("  (yours: %s)" % "  ".join("@" + n for n in lst.layouts) if lst.layouts else ""),
-                             seconds=10)
-            elif self.screen.confirm("Delete layout", "Delete the layout @%s?" % name,
-                                     detail=["  %s" % ", ".join(lst.layouts[name])[:200],
-                                             "  the devices stay where they are"]):
-                lst.forget_layout(name)
-                self.message(self.store.error or "Layout @%s deleted" % name, error=bool(self.store.error))
+            self.saved_list()
             return
         if len(marked) > MAX_PANES:
-            self.message("A layout opens one tmux pane per device - %d at most, %d are marked"
+            self.message("A group opens one tmux pane per device - %d at most, %d are marked"
                          % (MAX_PANES, len(marked)), error=True, seconds=10)
             return
-        name, error = lst.layout() or "", None
+        name, error = lst.group() or "", None
         while True:
-            name = layout_dialog(self.screen, [d.name for d in marked], name, list(lst.layouts), error)
+            name = group_dialog(self.screen, [d.name for d in marked], name, list(lst.groups), error)
             if name is None:
-                self.message("Layout not saved")
+                self.message("Group not saved")
                 return
-            taken = next((n for n in lst.layouts if n.lower() == name.lower()), None)
-            if taken is None or self.screen.confirm("Replace layout", "@%s exists - replace it?" % taken):
+            taken = next((n for n in lst.groups if n.lower() == name.lower()), None)
+            if taken is None or self.screen.confirm("Replace group", "@%s exists - replace it?" % taken):
                 name = taken or name
                 break
             error = "@%s exists - pick another name" % taken
-        lst.save_layout(name, marked)
+        lst.save_group(name, marked)
         if self.store.error:
             self.message(self.store.error, error=True, seconds=10)
             return
-        self.message("Saved layout @%s: %d devices - type @%s and Enter to open them all" % (name, len(marked), name),
-                     seconds=12)
+        self.message("Saved group @%s: %d devices - ^P lists your groups, Enter on @%s opens them all"
+                     % (name, len(marked), name), seconds=12)
+
+    def saved_rows(self):
+        """What ^P lists: your groups, then your own devices.  (kind, name, detail) rows -
+        a group's detail is its devices, a device's is its address."""
+        lst = self.list
+        return ([("group", name, ", ".join(keys)) for name, keys in lst.groups.items()]
+                + [("device", d.name, d.host) for d in lst.loaded if d.origin == "saved"])
+
+    def saved_list(self):
+        """^P without marks: the groups and devices you saved.  Enter shows one, Del
+        forgets it.  Neither was findable before without knowing it was there."""
+        lst = self.list
+        at = 0
+        while True:
+            rows = self.saved_rows()
+            at = next((i for i, (kind, name, _) in enumerate(rows)
+                       if kind == "group" and name == lst.group()), at)
+            choice = saved_picker(self.screen, rows, at)
+            if choice is None:
+                return
+            what, kind, name = choice
+            at = [(k, n) for k, n, _ in rows].index((kind, name))
+            if what == "open":          # into the search: a group as @name, a device by name
+                lst.set_query(("@" if kind == "group" else "") + name)
+                if kind == "group":
+                    self.message("Group @%s: %d devices - Enter opens them all in tmux"
+                                 % (name, len(lst.group_devices(name)[0])), seconds=10)
+                return
+            if kind == "group":
+                self.forget_group(name)
+            else:
+                self.forget_device(next(d for d in lst.loaded if d.origin == "saved" and d.name == name))
+            if self.store.error:
+                return
+
+    def forget_group(self, name):
+        lst = self.list
+        if not self.screen.confirm("Forget group", "Delete the group @%s?" % name,
+                                   detail=["  %s" % ", ".join(lst.groups[name])[:200],
+                                           "  the devices stay where they are"]):
+            self.message("Nothing deleted")
+            return
+        lst.forget_group(name)
+        if self.store.error:
+            self.message(self.store.error, error=True, seconds=10)
+            return
+        if lst.group() is None and lst.query.strip().lower() == "@" + name.lower():
+            lst.set_query("")
+        self.message("Group @%s deleted" % name)
 
     def forget_device(self, dev):
         if not self.screen.confirm("Forget saved device", "Remove %s (%s) from your devices?" % (dev.name, dev.host),
@@ -673,29 +728,29 @@ class App(object):
         """Ctrl-G: settings for this session only - never written back to truffle.conf.
         Not Ctrl-O: the tty driver eats ^O (VDISCARD) before curses sees it (D29)."""
         while True:
-            key = settings_window(self.screen, self.settings_rows())
+            held = self.creds.held_logins()
+            key = settings_window(self.screen, self.settings_rows(held))
             if key in ("ESC", "ENTER", "q", "Q", "CTRL_G"):
                 return
             option = next((option for k, _, option in TOGGLES if k == key), None)
+            slot = next((s for i, (s, _, _) in enumerate(held, 1) if key == str(i)), None)
             if option:
                 self.toggle(option)
-            elif key == "p":
-                if self.creds.held:
-                    self.actions.forget_logins("you asked")
-                else:
-                    self.message("No password is stored")
+            elif slot is not None:
+                self.actions.forget_logins("you asked", slot)
+            elif key == "p" and held:
+                self.actions.forget_logins("you asked")
             elif key == "f":
                 self.show_logs()
 
-    def settings_rows(self):
+    def settings_rows(self, held):
         cfg = self.cfg
         rows = []
         for key, label, option in TOGGLES:
             on = getattr(cfg, option)
             extra = {"session_log": cfg.log_dir, "debug": cfg.debug_log}.get(option, "") if on else ""
             rows.append((key, label, "on" if on else "off", extra))
-        held = self.creds.held_names()        # it drops them all, so it names them all
-        rows.append(("p", "Forget the stored logins now", "held" if held else "not held", " + ".join(held)))
+        rows += login_rows(held)
         written = logs_since(cfg, cfg.started)
         rows.append(("f", "Log files of this session", "%d" % len(written), "f: paths"))
         return rows

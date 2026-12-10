@@ -97,6 +97,23 @@ class UiSmokeTest(unittest.TestCase):
     def sync(self, session):
         return tmux("show-window-options", "-v", "-t", "=" + session, "synchronize-panes").strip()
 
+    def pane_showing(self, session, text, timeout=20):
+        """The one pane of that session that shows text - the one that failed, say, while
+        the others are busy logging in."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for pane in self.panes(session):
+                if text in tmux("capture-pane", "-p", "-t", pane):
+                    return pane
+            time.sleep(0.2)
+        self.fail("no pane of %s showed %r" % (session, text))
+
+    def wait_until(self, what, get, want, timeout=10):
+        deadline = time.time() + timeout
+        while time.time() < deadline and get() != want:
+            time.sleep(0.2)
+        self.assertEqual(get(), want, what)
+
     def wait_in_panes(self, session, text, timeout=15):
         """Wait until every pane of that session shows text."""
         deadline = time.time() + timeout
@@ -123,17 +140,35 @@ class UiSmokeTest(unittest.TestCase):
     def screen(self):
         return tmux("capture-pane", "-p", "-t", SESSION)
 
+    def window_text(self):
+        """The text inside the open dialog window, as one line: of every row, the part
+        between its two frame borders.  Not the whole screen - the footer has a "\u2026" of
+        its own when a key hint did not fit, and the tests that check a WINDOW for a cut
+        sentence read that as their own.  Nor only the rows that START with the border:
+        the selection marker and the search prompt sit to the left of it."""
+        rows = []
+        for line in self.screen().splitlines():
+            _, border, rest = line.partition("\u2502")
+            if border:
+                rows.append(rest.rpartition("\u2502")[0] or rest)
+        return " ".join(" ".join(rows).split())
+
     def keys(self, *keys, literal=False):
         tmux("send-keys", "-t", SESSION, *(["-l"] if literal else []), *keys)
         time.sleep(0.3)
 
     def wait_for(self, text, timeout=8):
+        """Wait until the TRuffle screen shows text.  The last look is the one the failure
+        prints: a redraw that landed just past the deadline used to fail the test and then
+        dump a screen with the text right there on it."""
         deadline = time.time() + timeout
         while time.time() < deadline:
             if text in self.screen():
                 return
             time.sleep(0.1)
-        self.fail("%r not on screen:\n%s" % (text, self.screen()))
+        screen = self.screen()
+        if text not in screen:
+            self.fail("%r not on screen:\n%s" % (text, screen))
 
     def test_search_ssh_and_back(self):
         self.keys("sw10", literal=True)
@@ -225,9 +260,10 @@ class UiSmokeTest(unittest.TestCase):
         self.keys("Enter")
         self.wait_for("Disconnected from lab-box")
         self.assertIn("local: labadmin", self.screen())
-        self.keys("C-g")                                 # it names what it would drop
-        self.wait_for("Forget the stored logins now")
-        self.assertIn("held  local account", self.screen())     # not yours: a local device asks for it alone
+        self.keys("C-g")                                 # one row per login held, naming it
+        self.wait_for("Forget the local account")
+        self.assertIn("held  labadmin", self.screen())   # not yours: a local device asks for it alone
+        self.assertNotIn("Forget all of them", self.screen())   # one login: nothing to pick between
         self.keys("Escape")
         self.keys("Tab")
         self.keys("C-u")
@@ -529,8 +565,7 @@ class UiSmokeTest(unittest.TestCase):
             self.wait_for("Save device")
             self.keys("Down", "Right")                   # radius -> local
             self.wait_for("local")
-            inside = " ".join(line.strip().strip("\u2502").strip() for line in self.screen().splitlines())
-            inside = " ".join(inside.split())
+            inside = self.window_text()
             self.assertIn("the devices' local account, asked once and kept", inside, self.screen())
             self.assertNotIn("\u2026", inside, self.screen())      # nothing was cut
         finally:
@@ -552,8 +587,7 @@ class UiSmokeTest(unittest.TestCase):
             self.keys("Down", "Right")                   # terminal server: radius -> local
             self.keys("Down", "Right")                   # device login: radius -> local
             self.wait_for("Device login")
-            inside = " ".join(line.strip().strip("\u2502").strip() for line in self.screen().splitlines())
-            inside = " ".join(inside.split())
+            inside = self.window_text()
             self.assertIn("its local account \u00b7 asked once and kept", inside, self.screen())
             self.assertIn("its local account, asked once and kept", inside, self.screen())
             self.assertNotIn("\u2026", inside, self.screen())
@@ -702,32 +736,136 @@ class UiSmokeTest(unittest.TestCase):
         self.mark_two_and_ssh("secret")
         session = self.wait_for_session()
         self.wait_in_panes(session, "FAKE-SW:1>")
-        deadline = time.time() + 10
-        while time.time() < deadline and self.sync(session) != "on":
-            time.sleep(0.2)
-        self.assertEqual(self.sync(session), "on")
+        self.wait_until("sync never came on", lambda: self.sync(session), "on")
         # (send-keys bypasses sync - only a real client's typing is mirrored - so the
         # mirroring itself is tmux's job and not tested here.)  The status bar says it:
         pane = self.panes(session)[0]
         self.assertIn("SYNC", tmux("display-message", "-p", "-t", pane, "#{T:status-right}"))
         self.assertIn("synchronize-panes", tmux("list-keys", "-T", "prefix", "S"))     # Ctrl-b S toggles
 
-    def test_a_saved_layout_opens_its_devices_again(self):
-        """Review 2026-12-06: ^P saves the marked devices as a layout, @name brings them
-        back and Enter opens them all in tmux - without marking them again."""
+    def test_sync_comes_on_once_the_pane_that_failed_is_closed(self):
+        """A pane that did not get in holds sync off - what you typed would go into its
+        prompt.  It used to hold it off FOR GOOD, though: you closed it and the panes that
+        DID get in stayed unsynchronized (user, 2026-12-08).  It says it is done on its
+        way out now, while tmux still counts it, so the last one in turns sync on."""
+        self.keys("fake-good", literal=True)
+        self.keys("Tab")
+        self.keys("C-u")
+        self.keys("fake-dead", literal=True)             # never answers: the pane gives up
+        self.keys("Tab")
+        self.wait_for("2 marked")
+        self.keys("Enter")
+        self.wait_for("Username")
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        session = self.wait_for_session()
+        failed = self.pane_showing(session, "Press any key")
+        self.assertEqual(self.sync(session), "off")      # one pane is not in: nothing is mirrored
+        tmux("send-keys", "-t", failed, "q")             # close it, as you would at 3 a.m.
+        self.wait_until("sync stayed off after the failed pane went",
+                        lambda: self.sync(session), "on")
+        self.assertEqual(len(self.panes(session)), 1)    # only the one that got in is left
+
+    def test_a_pane_waiting_for_a_typed_password_keeps_sync_off(self):
+        """User, 2026-12-10, twice: two switches, one would not take the login, so the
+        password was typed BY HAND - and went into both panes, the live device included,
+        while the other was still not logged in.  A pane whose password you have to type
+        is the one case where sync must not be on, so it is held to ssh's own prompt."""
+        self.keys("labadmin@10.99.0.13", literal=True)   # no password held for it: you type it
+        self.wait_for("manual login as labadmin")
+        self.keys("C-n")
+        self.wait_for("Save device")
+        self.keys("lab-box", literal=True)
+        self.keys("Enter")
+        self.wait_for("Saved lab-box (10.99.0.13, manual as labadmin)")
+        self.keys("C-u")
+        self.keys("fake-good", literal=True)
+        self.keys("Tab")
+        self.keys("C-u")
+        self.keys("lab-box", literal=True)
+        self.keys("Tab")
+        self.wait_for("2 marked")
+        self.keys("Enter")
+        self.wait_for("Username")                        # yours, for fake-good alone
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        session = self.wait_for_session()
+        waiting = self.pane_showing(session, "labadmin@10.99.0.13's password:")
+        self.pane_showing(session, "FAKE-SW:1>")         # the other one IS in, and alone in it
+        deadline = time.time() + 3                       # it must not come on a moment later
+        while time.time() < deadline:
+            self.assertEqual(self.sync(session), "off",
+                             "sync came on while a pane was waiting for a typed password")
+            time.sleep(0.2)
+        tmux("send-keys", "-t", waiting, "-l", "lab123")   # only that pane, as you would
+        tmux("send-keys", "-t", waiting, "Enter")
+        self.wait_until("sync never came on once both panes were in",
+                        lambda: self.sync(session), "on", timeout=15)
+
+    def test_a_refused_pane_keeps_sync_off_while_it_waits_for_a_key(self):
+        """User, 2026-12-10: the switch REFUSED the login, so that pane was done - and
+        counted as in, which turned sync on while it still sat at "press any key".  The
+        password typed by hand next went into the live device as well.  A pane that did
+        not get in counts as in only on its way OUT."""
+        self.keys("10.99.0.12", literal=True)
+        self.wait_for("not in the list")
+        self.keys("C-n")
+        self.wait_for("Save device")
+        self.keys("lab-box", literal=True)
+        self.keys("Down", "Right")                       # radius -> local account
+        self.wait_for("the devices' local account")
+        self.keys("Enter")
+        self.wait_for("Saved lab-box")
+        self.keys("C-u")
+        self.keys("fake-good", literal=True)
+        self.keys("Tab")
+        self.keys("C-u")
+        self.keys("lab-box", literal=True)
+        self.keys("Tab")
+        self.wait_for("2 marked")
+        self.keys("Enter")
+        self.wait_for("Username")                        # yours, for fake-good
+        self.keys("secret", literal=True)
+        self.keys("Enter")
+        self.wait_for("Local account")                   # lab-box: wrong on purpose
+        self.keys("labadmin", literal=True)
+        self.keys("Tab")
+        self.keys("nottheone", literal=True)
+        self.keys("Enter")
+        session = self.wait_for_session()
+        refused = self.pane_showing(session, "Press any key")
+        self.pane_showing(session, "FAKE-SW:1>")         # the other one is in, and alone in it
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            self.assertEqual(self.sync(session), "off",
+                             "sync came on while a refused pane waited at its prompt")
+            time.sleep(0.2)
+        tmux("send-keys", "-t", refused, "q")            # close it: now sync is safe
+        self.wait_until("sync stayed off after the refused pane went",
+                        lambda: self.sync(session), "on")
+
+    def test_a_saved_group_opens_its_devices_again(self):
+        """Review 2026-12-06: ^P saves the marked devices as a group; ^P without marks
+        lists what you saved (2026-12-08: else nobody finds it), Enter there brings one
+        back and Enter again opens them all in tmux - without marking them."""
+        self.wait_for("^P yours")                        # always in the footer
         self.keys("fake", literal=True)
         self.keys("Tab")
         self.keys("Tab")
         self.wait_for("2 marked")
+        self.wait_for("^P save group")
         self.keys("C-p")
-        self.wait_for("Save layout")
+        self.wait_for("Save group")
         self.keys("pair", literal=True)
         self.keys("Enter")
-        self.wait_for("Saved layout @pair: 2 devices")
+        self.wait_for("Saved group @pair: 2 devices")
         self.keys("C-u")
         self.keys("Escape")                              # the marks go
         self.keys("Escape")
-        self.keys("@pair", literal=True)
+        self.keys("C-p")
+        self.wait_for("1 group")
+        self.wait_for("@pair")
+        self.keys("Enter")
         self.wait_for("2/6 devices")
         self.assertNotIn("marked", self.screen().splitlines()[0])
         self.keys("Enter")
@@ -739,6 +877,56 @@ class UiSmokeTest(unittest.TestCase):
         titles = tmux("list-panes", "-t", "=" + session, "-F", "#{pane_title}")
         self.assertIn("fake-good", titles)
         self.assertIn("fake-two", titles)
+
+    def test_the_saved_list_finds_your_own_devices_too(self):
+        """User, 2026-12-08: what you saved has to be findable without knowing it is
+        there.  ^N saved a device, and ^P is the one key that lists it - `is:saved` only
+        worked if you remembered it."""
+        self.keys("10.99.0.11", literal=True)
+        self.wait_for("not in the list")
+        self.keys("C-n")
+        self.wait_for("Save device")
+        self.keys("lab-box", literal=True)
+        self.keys("Enter")
+        self.wait_for("Saved lab-box")
+        self.keys("C-u")
+        self.keys("C-p")
+        self.wait_for("1 device")
+        self.wait_for("*lab-box")                        # the mark the device list uses
+        self.wait_for("10.99.0.11")
+        self.keys("Enter")                               # Enter puts it in the search
+        self.wait_for("lab-box")
+        self.keys("C-p")
+        self.keys("DC")                                  # Del forgets it, same question as ^N ^D
+        self.wait_for("Forget saved device")
+        self.keys("y")
+        self.wait_for("Nothing saved yet")
+
+    def test_the_saved_list_explains_itself_and_deletes(self):
+        """^P with nothing saved says how to save something; Del deletes one (asks)."""
+        self.keys("C-p")
+        self.wait_for("Nothing saved yet")
+        self.keys("Escape")
+        self.keys("fake", literal=True)
+        self.keys("Tab")
+        self.keys("Tab")
+        self.wait_for("2 marked")
+        self.keys("C-p")
+        self.wait_for("Save group")
+        self.keys("pair", literal=True)
+        self.keys("Enter")
+        self.wait_for("Saved group @pair")
+        self.keys("C-u")
+        self.keys("Escape")
+        self.keys("Escape")
+        self.keys("C-p")
+        self.wait_for("1 group")
+        self.keys("DC")
+        self.wait_for("Delete the group @pair?")
+        self.keys("y", literal=True)
+        self.wait_for("Nothing saved yet")
+        self.keys("Escape")
+        self.wait_for("Group @pair deleted")
 
     def test_marks_connect_even_when_the_search_shows_nothing(self):
         """With 2+ marks the selected row does not matter - not even when there is none.

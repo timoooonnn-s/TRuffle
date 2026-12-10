@@ -1,5 +1,8 @@
-"""Keyboard: curses keypad plus our own escape-sequence parser, so PuTTY's default
-F-keys (ESC[11~), the Linux console and Tabby all work."""
+"""Keyboard: curses keypad plus our own escape-sequence parser, so the arrows, Home /
+End and Del of PuTTY, the Linux console and Tabby all work.
+
+No F-keys: nothing on any screen reads one.  They were the column sort, which the feature
+review cut (see SwitchList.apply), and mapping them only kept 30 lines of table alive."""
 
 import curses
 import re
@@ -16,7 +19,6 @@ CURSES_KEYS = {
     curses.KEY_BACKSPACE: "BACKSPACE", curses.KEY_DC: "DELETE", curses.KEY_BTAB: "BTAB",
     curses.KEY_RESIZE: "RESIZE",
 }
-CURSES_KEYS.update((curses.KEY_F0 + n, "F%d" % n) for n in range(1, 13))
 
 ESC_SEQUENCES = {
     "[A": "UP", "[B": "DOWN", "[C": "RIGHT", "[D": "LEFT",
@@ -24,11 +26,6 @@ ESC_SEQUENCES = {
     "[H": "HOME", "[F": "END", "OH": "HOME", "OF": "END",
     "[1~": "HOME", "[7~": "HOME", "[4~": "END", "[8~": "END",
     "[5~": "PGUP", "[6~": "PGDN", "[3~": "DELETE", "[Z": "BTAB", "OM": "ENTER",
-    "OP": "F1", "OQ": "F2", "OR": "F3", "OS": "F4",
-    "[11~": "F1", "[12~": "F2", "[13~": "F3", "[14~": "F4", "[15~": "F5",
-    "[17~": "F6", "[18~": "F7", "[19~": "F8", "[20~": "F9", "[21~": "F10",
-    "[23~": "F11", "[24~": "F12",
-    "[[A": "F1", "[[B": "F2", "[[C": "F3", "[[D": "F4", "[[E": "F5",
     "[200~": "PASTE_START", "[201~": "PASTE_END",
 }
 
@@ -85,7 +82,7 @@ def read_escape(win, timeout_ms):
                     pass
                 break
             seq += c
-            if len(seq) >= 2 and (c.isalpha() or c == "~") and seq != "[[":
+            if len(seq) >= 2 and (c.isalpha() or c == "~"):
                 break
     finally:
         win.timeout(timeout_ms)
