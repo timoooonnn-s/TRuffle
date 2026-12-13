@@ -33,7 +33,10 @@ def tmux(*args):
 
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux not installed")
-class UiSmokeTest(unittest.TestCase):
+class TmuxHarness(unittest.TestCase):
+    """TRuffle in a tmux session, driven by keystrokes and read back off the screen.
+    The helpers only - the tests are in UiSmokeTest, and a test class of its own (one
+    with another CSV, say) inherits these without re-running them."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -169,6 +172,10 @@ class UiSmokeTest(unittest.TestCase):
         screen = self.screen()
         if text not in screen:
             self.fail("%r not on screen:\n%s" % (text, screen))
+
+
+class UiSmokeTest(TmuxHarness):
+    """What the user does: search, mark, ssh, come back, and what the screen then says."""
 
     def test_search_ssh_and_back(self):
         self.keys("sw10", literal=True)

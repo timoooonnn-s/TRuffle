@@ -420,6 +420,12 @@ once, within 30 seconds. The socket is deleted as soon as the panes have their l
 Anything running as *your* user could still ask for it during those seconds — that is the trade-off of the
 single login. Set `tmux = no` if you would rather type the password per pane.
 
+**Which panes will ask you for a password** is in the message TRuffle shows as the session starts, by name —
+with nine panes open, "some panes" is nothing you can act on. A pane TRuffle holds no password for (a device
+on a [manual login](#your-own-devices), or a login you gave a user name but no password) is listed as
+`asks for the password: lab-box`. A pane that *should* have been logged in and was not says
+`COULD NOT BE LOGGED IN` — that one is a fault, so [report it](#troubleshooting).
+
 **If a pane can't log in,** it says so in that pane and tells TRuffle, which drops the stored password and
 asks you again. A mistyped password therefore costs you the panes you opened, not every device you visit
 afterwards. The password is also forgotten 10 hours after you typed it (see [Security](#security)); that
@@ -989,6 +995,7 @@ A second TRuffle window of yours that logs at the same time shows up in the list
 | Lines or symbols look like `â”€` or `?` | `--ascii` / `charset = ascii`, or PuTTY *Window → Translation* → UTF-8 |
 | Only a few colours in PuTTY | PuTTY *Connection → Data → Terminal-type string* → `xterm-256color` |
 | TRuffle says *"no password prompt recognised"* | The device words its prompt differently, so you have to type the password yourself. Run `truffle --debug`, connect again, and send the "before login" part of the [debug log](#debug-log) — the prompt pattern can then be adjusted |
+| Multi-connect: *"COULD NOT BE LOGGED IN"* | That pane never got its login from TRuffle and asked you instead. It names the devices. Run `truffle --debug`, connect the same way again, and send the [debug log](#debug-log) with the message - a pane that is simply not held a password says `asks for the password` instead, which is normal |
 | Terminal server: *"No login prompt on the line"* | The console is still logged in (you see a CLI prompt) or busy. TRuffle typed nothing — log out of what's there or log in by hand. `truffle --debug` shows what the line sent |
 | `no 'IP' column` although the header has one | A `#` comment line above the header with a `,` in it - the delimiter was guessed from it. Fixed in 2.6; before that, move the comment below the header line |
 | Terminal server: a row is not recognised | Its name doesn't match `console_hosts` (default `*-*-ts?-*`). `truffle --check` counts the terminal servers it found |

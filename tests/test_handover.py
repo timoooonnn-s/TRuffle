@@ -189,6 +189,36 @@ class HandoverTest(unittest.TestCase):
         h.bind(ticket, os.getpid())                   # tmux reports the pid a moment later
         self.assertTrue(self.ask(h, ticket).startswith("OK "))   # a later, bound ask works
 
+    def test_a_pane_keeps_asking_while_the_socket_will_not_talk(self):
+        """A socket error used to be the pane's answer on the first try: nine panes land on
+        that socket at once, and one connect turned away then cost that pane its login with
+        no second ask.  It retries those too (user, 2026-12-11, "lost one again")."""
+        h = self.make()
+        ticket = h.issue("10.0.0.1")
+        h.bind(ticket, os.getpid())
+        missing = h.path + "-not-yet"                 # nothing listening there at all
+        threading.Timer(0.3, lambda: os.symlink(h.path, missing)).start()
+        self.addCleanup(lambda: os.path.lexists(missing) and os.unlink(missing))
+        self.assertEqual(pane.fetch_login(missing, ticket)["user"], "timmy")
+
+    def test_a_socket_that_stays_away_is_still_the_panes_answer(self):
+        """It must not wait past the window either - the pane has a password to ask for."""
+        h = self.make()
+        with self.assertRaises(OSError):
+            pane.fetch_login(h.path + "-never", h.issue("10.0.0.1"), wait=0.2)
+
+    def test_no_login_to_hand_over_leaves_the_ticket_unspent(self):
+        """A pane TRuffle has no login for asks the user, and the message has to name it.
+        The ticket used to be spent BEFORE the lookup, so `unfetched_hosts` counted that
+        pane as served and the user was told nothing (user, 2026-12-11)."""
+        h = handover.Handover(lambda: ("timmy", "secret"), local_credentials=lambda: (None, None))
+        self.handovers.append(h)
+        ticket = h.issue("10.0.0.1", login="local")   # a device on the local account, none held
+        h.bind(ticket, os.getpid())
+        self.assertEqual(self.ask(h, ticket), "ERR no login")
+        self.assertEqual(h.unfetched_hosts(), ["10.0.0.1"])      # named, not silently served
+        self.assertTrue(h.pending)                    # and still worth waiting for
+
     # -- waiting for the panes ----------------------------------------------
 
     def test_a_dead_pane_does_not_hold_the_wait_open(self):

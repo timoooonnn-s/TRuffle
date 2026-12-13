@@ -29,12 +29,21 @@ def fetch_login(socket_path, ticket, wait=BIND_WAIT):
 
     tmux starts this pane before TRuffle has reported its process to the handover, so the
     first ask can land on a ticket that is not bound yet (user, 2026-12-08: "the first one
-    didn't get the password").  That answer alone is retried - every other one is final."""
+    didn't get the password").  That answer is retried, and so is a socket that will not
+    talk to us yet - every other answer is final."""
     deadline = time.monotonic() + wait
     while True:
-        answer = handover_request(socket_path, "GET %s" % ticket)
-        if answer != ERR_UNBOUND or time.monotonic() >= deadline:
-            break
+        try:
+            answer = handover_request(socket_path, "GET %s" % ticket)
+        except OSError:
+            # Nine panes land on that socket at once; one connect turned away, or one made
+            # a moment before TRuffle listens, is not the pane's answer - only a lasting
+            # one is, and then this pane asks you for the password itself.
+            if time.monotonic() >= deadline:
+                raise
+        else:
+            if answer != ERR_UNBOUND or time.monotonic() >= deadline:
+                break
         time.sleep(0.05)
     if not answer.startswith("OK "):
         raise ValueError(answer)

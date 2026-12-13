@@ -10,9 +10,9 @@ import types
 import unittest
 
 from support import SRC, FakeWin, TempDir, args
-from truffle import config, export, inventory, results, state, tmux
+from truffle import config, credentials, export, inventory, results, state, tmux
 from truffle.results import Results
-from truffle.ui import dialogs, draw, keys, pages, switchlist, theme
+from truffle.ui import actions, dialogs, draw, keys, pages, switchlist, theme
 
 
 START, END = "\x1b[200~", "\x1b[201~"
@@ -656,3 +656,43 @@ class TestPaneSessions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPanesThatAsk(unittest.TestCase):
+    """Which panes TRuffle holds no password for - what the connect message names, worked
+    out before tmux opens (user, 2026-12-11: one pane of nine at a prompt, unnamed)."""
+
+    def dev(self, name, login="radius"):
+        return inventory.Device({}, "10.0.0.1", name, [], login=login)
+
+    def ask(self, targets, own="secret", local=None, server=None):
+        def login(password):
+            return None if password is False else credentials.Login("timmy", password)
+        return actions.panes_that_ask(targets, login(own), login(local), login(server))
+
+    def test_a_held_password_covers_every_plain_pane(self):
+        targets = [tmux.PaneTarget(self.dev("sw-1")), tmux.PaneTarget(self.dev("sw-2"))]
+        self.assertEqual(self.ask(targets), set())
+
+    def test_a_manual_device_always_asks(self):
+        """D56: you type the password at the device - nothing is held for it."""
+        targets = [tmux.PaneTarget(self.dev("sw-1")),
+                   tmux.PaneTarget(self.dev("lab-box", login="manual"))]
+        self.assertEqual(self.ask(targets), {"lab-box"})
+
+    def test_a_user_name_with_no_password_asks(self):
+        """A login may be a user name and nothing else - the pane then asks at the switch,
+        and its ticket is served all the same, so only this says so."""
+        self.assertEqual(self.ask([tmux.PaneTarget(self.dev("sw-1"))], own=None), {"sw-1"})
+
+    def test_a_device_on_the_local_account_asks_when_none_is_held(self):
+        targets = [tmux.PaneTarget(self.dev("lab-1", login="local"))]
+        self.assertEqual(self.ask(targets, local=False), {"lab-1"})
+        self.assertEqual(self.ask(targets, local="lab123"), set())
+
+    def test_console_lines_read_as_the_one_server(self):
+        """Three lines of one terminal server are one name, not three."""
+        server = self.dev("ts-1")
+        targets = [tmux.PaneTarget(server, line=n) for n in (1, 2, 3)]
+        self.assertEqual(self.ask(targets, server=False, own=None), {"ts-1"})
+        self.assertEqual(self.ask(targets, server="lab123"), set())

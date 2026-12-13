@@ -170,11 +170,9 @@ class Handover(object):
             return ERR_UNBOUND
         if pid is None or (pid != expected and parent_pid(pid) != expected):   # ps only when needed
             return self._refuse("pid %s is not the pane for %s" % (pid, host), "ERR wrong process")
-        with self.lock:
-            entry = self.tickets.get(ticket)
-            if entry is None or entry["fetched"]:     # checked again: single use must be exact
-                return "ERR already used"
-            entry["fetched"] = True
+        # The login first, the ticket second: spending it on "no login" left the pane to ask
+        # for the password with nothing handed over, and `unfetched_hosts` then counted that
+        # pane as served - so the user was never told which one it was (user, 2026-12-11).
         if switch and self.server_credentials is not None:
             user, password = self.server_credentials()
         elif kind == "local":
@@ -185,6 +183,11 @@ class Handover(object):
             user, password = self.credentials()
         if user is None:                      # nothing for this pane: it asks for the password
             return "ERR no login"
+        with self.lock:
+            entry = self.tickets.get(ticket)
+            if entry is None or entry["fetched"]:     # checked again: single use must be exact
+                return "ERR already used"
+            entry["fetched"] = True           # spent: nothing may return before the answer
         login = {"user": user, "password": password or ""}
         if switch and self.switch_credentials is not None:
             switch_user, switch_password = self.switch_credentials()

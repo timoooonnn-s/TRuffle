@@ -19,6 +19,24 @@ from .dialogs import console_dialog, login_dialog
 SESSION_POLL = 3.0          # seconds between looks at our tmux sessions
 
 
+def panes_that_ask(targets, own, local, server):
+    """The devices TRuffle holds no password for.  Those panes ask you at the device, and
+    their ticket is served all the same - so the handover never learns of them, and one
+    pane of nine left at a prompt went unnamed (user, 2026-12-11, "lost one again").
+
+    Known before tmux opens, from the login slot each pane is handed.  By device name, so
+    a terminal server's lines read as the one server."""
+    asking = set()
+    for t in targets:
+        if not t.console and t.dev.login == "manual":
+            asking.add(t.dev.name)               # by definition: you type it at the device
+            continue
+        login = (server or own) if t.console else {"radius": own, "local": local}.get(t.dev.login)
+        if login is None or login.password is None:
+            asking.add(t.dev.name)
+    return asking
+
+
 class Actions(object):
 
     def __init__(self, cfg, screen, lst, store, results, creds, panes):
@@ -276,6 +294,7 @@ class Actions(object):
             if t.console:
                 return console_user(self.cfg, (server or own).user, t.line)
             return {"radius": own, "local": local}.get(t.dev.login, t.dev).user
+
         self.panes.add(session, panes, pane_user)
         self.message("Starting %d panes and logging them in ..." % len(targets), seconds=30)
         self.screen.backdrop()                         # the wait is short, but never silent
@@ -303,13 +322,23 @@ class Actions(object):
         if consoles:
             what += " (%d console%s)" % (consoles, "" if consoles == 1 else "s")
         note = lead + "%s in tmux session %s" % (what, session)
-        if asked_themselves:
-            # Named, not counted: with nine panes open "some panes" is nothing you can act
-            # on.  The device name, so a terminal server's lines read as the one server.
-            names = dict((t.dev.host, t.dev.name) for t in targets)
-            devices = sorted(set(names.get(host, host) for host in asked_themselves))
-            note += " - had to ask for the password: %s%s" % (
-                ", ".join(devices[:3]), " ..." if len(devices) > 3 else "")
+        # Named, not counted: with nine panes open "some panes" is nothing you can act on.
+        # The device name, so a terminal server's lines read as the one server.  The two
+        # are kept apart because they mean different things: the first is TRuffle holding
+        # no password for that pane, the second is a pane that should have been logged in
+        # and was not - the one worth telling us about (user, 2026-12-11).
+        names = dict((t.dev.host, t.dev.name) for t in targets)
+        asks = panes_that_ask(targets, own, local, server)
+        # What TRuffle knew in advance stays in the first list even though its ticket went
+        # unfetched - "no login to hand over" is why, and that is not a fault.
+        never_got = sorted(set(names.get(host, host) for host in asked_themselves) - asks)
+        asks = sorted(asks)
+        if asks:
+            note += " - asks for the password: %s%s" % (
+                ", ".join(asks[:3]), " ..." if len(asks) > 3 else "")
+        if never_got:
+            note += " - COULD NOT BE LOGGED IN, asked for the password: %s%s" % (
+                ", ".join(never_got[:3]), " ..." if len(never_got) > 3 else "")
         if left_out:
             note += " - NOT opened (%d panes at most), still marked: %s%s" % (
                 MAX_PANES, ", ".join(left_out[:3]), "..." if len(left_out) > 3 else "")
@@ -317,7 +346,7 @@ class Actions(object):
             note += " - REFUSED: %s" % "; ".join(refused[:2])
         note += "  %s  %s comes back here, Ctrl-T goes back in, Ctrl-K closes them" % (
             self.screen.sym["sep"], back_key())
-        self.message(note, error=bool(refused or lost), seconds=20)
+        self.message(note, error=bool(refused or lost or never_got), seconds=20)
         return opened
 
     def enter(self, session):
