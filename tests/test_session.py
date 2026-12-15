@@ -96,6 +96,56 @@ class PtyTest(unittest.TestCase):
         return result, user.transcript
 
 
+class TestHighlightedSession(PtyTest):
+    """Colouring is applied to what reaches the TERMINAL only.  A log full of escape
+    sequences is a log nobody can grep, and it would also mean our colours had become
+    part of the record of what the device said."""
+
+    class Log(object):
+        """Stands in for the session log file.  EscapeStripper hands it bytes."""
+
+        def __init__(self):
+            self.data = b""
+
+        def write(self, data):
+            self.data += data if isinstance(data, bytes) else data.encode()
+
+        @property
+        def text(self):
+            return self.data.decode("utf-8", "replace")
+
+        def flush(self):
+            pass
+
+    def shown_and_logged(self, highlight):
+        """(what the terminal got, what the log got).  Not named `run`: that is
+        TestCase.run, and overriding it makes every test in the class vanish."""
+        argv = [sys.executable, "-c", "print('GigabitEthernet1/0/1 is up')"]
+        log = self.Log()
+        drain = User(self.master, [])
+        drain.start()
+        session.run_session(argv, None, log, in_fd=self.slave, out_fd=self.slave,
+                            highlight=highlight)
+        drain.finished = True
+        drain.join(2)
+        return drain.transcript, log.text
+
+    def test_the_terminal_gets_colour_and_the_log_stays_plain(self):
+        from truffle.highlight import Highlighter, sgr
+        from truffle.theme import builtin
+        colours = builtin().highlight
+        shown, logged = self.shown_and_logged(Highlighter(colours))
+        self.assertIn(sgr(*colours["iface"]), shown)        # coloured on screen
+        self.assertIn("GigabitEthernet1/0/1 is up", logged)
+        self.assertNotIn("\x1b", logged)                    # ... and plain in the log
+
+    def test_without_it_nothing_changes(self):
+        shown, logged = self.shown_and_logged(None)
+        self.assertIn("GigabitEthernet1/0/1 is up", shown)
+        self.assertNotIn("\x1b[38;5;", shown)
+        self.assertIn("GigabitEthernet1/0/1 is up", logged)
+
+
 class SessionTest(PtyTest):
 
     def test_a_wrapper_from_the_config_in_quotes(self):

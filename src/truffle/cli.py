@@ -116,6 +116,7 @@ def parse_args(argv):
                              "directory (truffle --check prints the path)")
     parser.add_argument("--ascii", action="store_true", help="plain ASCII screen (if lines/symbols look garbled)")
     parser.add_argument("--theme", metavar="NAME", help="colour theme (themes/NAME.conf; Ctrl-G picks one)")
+    parser.add_argument("--highlight", action="store_true", help="colour what ssh shows (Ctrl-K switches it)")
     parser.add_argument("--check", action="store_true", help="check config and device list, then exit")
     parser.add_argument("--pane", nargs=4, metavar=("SOCKET", "TICKET", "HOST", "NAME"),
                         help=argparse.SUPPRESS)        # internal: one device inside a tmux pane

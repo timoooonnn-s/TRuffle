@@ -6,9 +6,11 @@ import subprocess
 import time
 
 from .console import MODE_TEXT, SERVER_MODE_TEXT, ConsoleLogin
+from .highlight import highlighter
 from .logs import open_session_log, write_debug_report
 from .results import SSH_FAILED, SSH_OK
 from .session import PLAIN_SSH, SSH_FAILURE, build_ssh_argv, run_session, wrapper_could_not_run
+from .theme import load_theme
 from .terminal import write
 
 
@@ -74,8 +76,15 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
     on_start: passed to run_session - called once a session has started."""
     key_removed, command = False, None
     wrapper = os.path.basename(cfg.ssh_command[0])
+    # The colouring of what ssh shows.  A site that has ChromaTerm keeps using it - its
+    # command wraps ssh instead - and then we do no colouring of our own.
+    colour = None
+    if cfg.live.highlight and not cfg.highlight_command:
+        colour = highlighter(load_theme(cfg.live.theme)[0], True)
     while True:
         argv = build_ssh_argv(cfg, user, host, inject_password=bool(password), command=command)
+        if cfg.live.highlight and cfg.highlight_command:
+            argv = list(cfg.highlight_command) + argv
         login = console() if console else None
         if login is None:
             notes.say("Connecting to %s (%s) as %s" % (name, host, user),
@@ -94,7 +103,8 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
             if error:
                 notes.say(error)
         try:
-            result = run_session(argv, password, log, console=login, on_start=on_start)
+            result = run_session(argv, password, log, console=login, on_start=on_start,
+                                 highlight=colour)
         finally:
             if log is not None:
                 log.close()

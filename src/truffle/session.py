@@ -289,7 +289,8 @@ def started_text(text):
                for line in lines)
 
 
-def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=None, on_start=None):
+def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=None, on_start=None,
+                highlight=None):
     """Run argv (ssh) on a pty connected to our terminal and return a SessionResult.
     The password is typed once, at the first prompt, unless you typed first; a second
     prompt aborts (D3).  console: a ConsoleLogin for a terminal server; its EXIT_KEY ends
@@ -301,7 +302,11 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
     counts as started at the first line after the login that is not ssh's.
 
     on_start: called once, in a thread of its own, as soon as the session has started -
-    a tmux pane uses it to say it is logged in (synchronized panes wait for all of them)."""
+    a tmux pane uses it to say it is logged in (synchronized panes wait for all of them).
+
+    highlight: a Highlighter for what reaches the TERMINAL.  The log keeps the plain
+    stream - it already goes through EscapeStripper - so what you read back later is the
+    device's own words and nothing of ours."""
     in_fd = sys.stdin.fileno() if in_fd is None else in_fd
     out_fd = sys.stdout.fileno() if out_fd is None else out_fd
     result = SessionResult()
@@ -325,6 +330,8 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
         pass
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     strip = EscapeStripper()
+    if highlight is not None:
+        _write_all(out_fd, highlight.begin())          # the theme's colour for plain text
     # Can the output still show that a session started (D53)?  Not after you took over
     # blindly - into a connect that had asked you nothing - and not after you asked for it
     # to stop: your own keystrokes come back in the output, and a bare "^C" echoed back read
@@ -336,7 +343,13 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
     wait_status = None
     try:
         while True:
-            ready = select.select([master, in_fd], [], [], TICK)[0]
+            # A line that has not ended yet is held back so a pattern is not cut in half by
+            # a read boundary.  While one is held the wait is short, so a prompt - which
+            # never ends in a newline - appears straight away instead of after a tick.
+            wait = 0.01 if highlight is not None and highlight.pending else TICK
+            ready = select.select([master, in_fd], [], [], wait)[0]
+            if highlight is not None and highlight.pending and master not in ready:
+                _write_all(out_fd, highlight.flush())
             now, actions = time.time(), []
             size = _window_size(in_fd)
             if size and size != winsize:
@@ -369,7 +382,7 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
                     raise
                 if not data:
                     break
-                _write_all(out_fd, data)
+                _write_all(out_fd, highlight.feed(data) if highlight is not None else data)
                 if log is not None:
                     try:
                         log.write(strip.feed(data))
@@ -472,6 +485,11 @@ def run_session(argv, password=None, log=None, in_fd=None, out_fd=None, console=
                     wait_status = status
                     break
     finally:
+        if highlight is not None:
+            try:
+                _write_all(out_fd, highlight.flush() + highlight.end())
+            except OSError:
+                pass
         if log is not None:
             try:
                 log.write(strip.flush())

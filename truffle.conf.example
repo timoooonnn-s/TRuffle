@@ -82,3 +82,21 @@
 # Screen symbols: auto (Unicode on UTF-8 terminals), unicode, or ascii
 # (use ascii if lines/dots look garbled, e.g. old PuTTY fonts). Also: truffle --ascii
 #charset = auto
+
+
+# Colour theme: the name of a file in themes/ (themes/<name>.conf), without the .conf.
+# This is the SITE's default; Ctrl-G picks one with the arrow keys and remembers your own
+# choice per user, which beats this setting.  themes/README.md is about writing one.
+#   truffle fjord amber moss graphite paper
+#theme = truffle
+
+
+# Colours in what ssh shows: interfaces, up/down, addresses, VLANs, in the theme's
+# colours.  Ctrl-G switches it (k).  The session log always stays plain.
+#highlight = yes
+
+# Leave empty to use our own colouring.  Set it to colour ssh output with something the
+# site already has instead - it is run with the ssh command after it:
+#   highlight_command = ct            (ChromaTerm)
+#   highlight_command = "ct --config /etc/chromaterm.yml"
+#highlight_command =

@@ -24,6 +24,7 @@ from ..console import is_console_name, is_console_server
 from ..export import export_csv, export_path
 from ..results import KINDS, PING_UP, STATUS_COLUMNS
 from ..search import field_hint, known_field
+from ..config import highlight_problem
 from ..state import UserState
 from ..theme import load_theme, save_theme, theme_keys
 from ..terminal import which
@@ -45,7 +46,8 @@ PING_CONFIRM = 200    # pinging more devices than this at once asks first (D50)
 # these is in cfg.live, so a tmux pane is told about it (Runtime.pane_args).  tmux itself
 # is set in truffle.conf only (D50: nobody switched it for an hour).
 TOGGLES = [("l", "Session log", "session_log"),
-           ("d", "Debug log", "debug")]
+           ("d", "Debug log", "debug"),
+           ("k", "Colour in ssh", "highlight")]
 
 
 def login_rows(held):
@@ -83,7 +85,13 @@ class App(object):
         self.screen.resume()           # bracketed paste on
         self.load()
         pruned, prune_error = prune_logs(cfg)
-        if theme_problem:
+        # Switched on, but the command it names is not installed.  Off, and said once:
+        # doing nothing quietly is how a setting stays wrong for a year.
+        highlight_error = highlight_problem(cfg) if cfg.live.highlight else None
+        if highlight_error:
+            cfg.live.highlight = False
+            self.message(highlight_error, error=True, seconds=15)
+        elif theme_problem:
             self.message(theme_problem, error=True, seconds=15)
         elif self.store.error or prune_error:
             self.message(self.store.error or prune_error, error=True, seconds=15)
@@ -837,6 +845,13 @@ class App(object):
         setattr(live, option, on)
         label = next(label for _, label, o in TOGGLES if o == option)
         text, error = "%s %s" % (label, "on" if on else "off"), None
+        if option == "highlight" and on:
+            error = highlight_problem(self.cfg)
+            if error:
+                live.highlight = on = False
+                text = error
+            else:
+                text += " - %s" % (" ".join(self.cfg.highlight_command) or "the theme's colours")
         if option == "session_log":
             n, error, others = self.actions.record_panes(on)
             if n:

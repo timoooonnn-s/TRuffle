@@ -38,6 +38,8 @@ DEFAULTS = {
     "tmux": "yes",
     "console_hosts": "*-*-ts?-*",
     "theme": "truffle",
+    "highlight": "yes",
+    "highlight_command": "",    # empty: our own colouring.  e.g. "ct" for ChromaTerm
 }
 # Options the config review of 2026-12-06 took out: now fixed values (the Config defaults
 # below) or gone with their feature.  An old truffle.conf that still sets one keeps
@@ -66,10 +68,11 @@ class Runtime:
     debug: bool
     charset_setting: str        # auto / unicode / ascii
     theme: str                  # themes/<theme>.conf - the one picked in Ctrl-G wins
+    highlight: bool             # colours in what ssh shows (^K switches it)
 
     # field -> the `truffle --pane` flag that switches it on.  A field with a value rather
     # than an on/off (the charset, the theme) is handled in pane_args below.
-    FLAGS = (("session_log", "--log"), ("debug", "--debug"))
+    FLAGS = (("session_log", "--log"), ("debug", "--debug"), ("highlight", "--highlight"))
 
     @property
     def charset(self):
@@ -102,6 +105,7 @@ class Config:
     password_lifetime: int      # minutes, 0 = until TRuffle exits
     tmux: bool
     console_hosts: list         # lower-case name patterns of terminal servers
+    highlight_command: list     # [] = our own colouring, else e.g. ChromaTerm: ct
     # Fixed since the config review (2026-12-06) - no longer in truffle.conf:
     connect_timeout: int = 10           # seconds for a device to answer the ssh connection
     ping_timeout: int = 1               # seconds for a ping reply
@@ -168,6 +172,15 @@ def default_user():
         return getpass.getuser()          # already looks at $LOGNAME, $USER, ... first
     except Exception:
         return ""
+
+
+def highlight_problem(cfg):
+    """None when the colouring can run, else what to tell the user.  Our own always can;
+    a highlight_command has to be on PATH, and a site that set one and never installed it
+    should be told rather than losing the colours silently."""
+    if not cfg.highlight_command or shutil.which(cfg.highlight_command[0]):
+        return None
+    return "highlight_command: %s is not installed - colours in ssh output are off" % cfg.highlight_command[0]
 
 
 def user_config_path():
@@ -256,6 +269,11 @@ def load_config(args):
     charset = "ascii" if args.ascii else (raw["charset"] or "auto").lower()
     if charset not in CHARSET_SETTINGS:
         raise ConfigError("charset: use auto, unicode or ascii")
+    try:
+        highlight_command = shlex.split(raw["highlight_command"])
+    except ValueError as e:
+        raise ConfigError("highlight_command: %s" % e)
+
     # The theme you picked in Ctrl-G beats truffle.conf: the file is the site's default,
     # the state folder holds your choice.  --theme beats both (and is how a pane is told).
     theme = (args.theme or saved_theme(state_dir) or raw["theme"] or "truffle").lower()
@@ -268,12 +286,14 @@ def load_config(args):
             debug=args.debug,
             charset_setting=charset,
             theme=theme,
+            highlight=args.highlight or parse_bool(raw["highlight"], "highlight"),
         ),
         files=files,
         data=data,
         columns=parse_columns(raw["columns"]),
         user=user,
         ssh_command=ssh_command,
+        highlight_command=highlight_command,
         ssh_options=ssh_options,
         log_dir=log_dir,
         log_keep_days=parse_int(raw["log_keep_days"], "log_keep_days", 0, 3650),
