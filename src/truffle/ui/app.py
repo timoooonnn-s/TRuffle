@@ -9,21 +9,19 @@
  ▌+ ber-core-01  192.0.2.1    ...                        ● up 5m  ● ok 2h rows
 ───────────────────────────────────────────────────────────────────────  rule
  ESC clear search  Enter run  ←→ command  Tab mark  ^A all  ^G settings  footer
+
+What it LOOKS like is ui/listview.py; this file is the keys, the commands and the state
+they act on.
 """
 
-import os
-import re
 import time
 
-from .. import CREDIT
 from ..credentials import Credentials
 from ..inventory import valid_host
 from ..logs import keep_text, logs_since, prune_logs
 from ..ping import BatchPing
 from ..console import is_console_name, is_console_server
-from ..export import export_csv, export_path
-from ..results import KINDS, PING_UP, STATUS_COLUMNS
-from ..search import field_hint, known_field
+from ..results import PING_UP
 from ..config import highlight_problem
 from ..state import UserState
 from ..theme import load_theme, save_theme, theme_keys
@@ -31,12 +29,11 @@ from ..terminal import which
 from ..tmux import MAX_PANES, PaneSessions
 from .actions import Actions
 from .dialogs import group_dialog, save_dialog, saved_picker, settings_window
-from .draw import fit, fit_widths, put, row_hint_slot, status_cell
+from .listview import ListView
 from .pages import COMMANDS, details_lines, help_lines, log_lines
 from .screen import Screen
 from .switchlist import SwitchList
 
-TABLE_X = 4          # column 1: selection marker, 2: the + of a marked device
 KEY_BATCH = 30       # queued keys handled per screen update (see run)
 SCREEN_POLL_MS = 250
 
@@ -69,18 +66,17 @@ class App(object):
         self.cfg = cfg
         theme, theme_problem = load_theme(cfg.live.theme)
         self.screen = Screen(scr, cfg.live.charset, theme)
-        self.screen.backdrop = lambda: self.draw(refresh=False)
         self.store = UserState(cfg.state_dir)
         self.results = self.store.load_results()          # the last check's results
         self.creds = Credentials(cfg.password_lifetime)
         self.panes = PaneSessions()
         self.list = SwitchList(cfg, self.store, self.results)
         self.actions = Actions(cfg, self.screen, self.list, self.store, self.results, self.creds, self.panes)
+        self.view = ListView(self.screen, self.list, self.results, self.creds, self.panes)
+        self.screen.backdrop = lambda: self.draw(refresh=False)   # what a dialog window sits on
         self.batch = None
         self.batch_label = None        # the device name of a one-device ping
         self.cmd = 0                   # the selected command
-        self.top = 0                   # first row on screen
-        self.body_h = 1                # rows the table has room for
         self.screen.set_cursor(False)
         self.screen.resume()           # bracketed paste on
         self.load()
@@ -102,6 +98,13 @@ class App(object):
             self.message("Ping / SSH results from the last check (%s) - ping refreshes them"
                          % time.strftime("%Y-%m-%d %H:%M", time.localtime(self.results.newest())), seconds=8)
 
+    def draw(self, refresh=True):
+        """The view draws; this decides what it is told.  `escape_step` and the ping are
+        App's business, and the view should not have to reach back for them."""
+        esc = self.escape_step()
+        self.view.draw(self.cmd, self.batch.percent if self.ping_running() else None,
+                       esc[1] if esc else "", refresh=refresh)
+
     def message(self, *args, **kw):
         self.screen.message(*args, **kw)
 
@@ -120,209 +123,6 @@ class App(object):
         self.store.save_results(self.results)
         if self.store.error:
             self.message(self.store.error, error=True, seconds=10)
-
-    # -- drawing --------------------------------------------------------------------
-
-    def layout(self):
-        """Where the blocks of the main screen sit.  Nothing to do with a device group -
-        this is the screen's own layout."""
-        h, w = self.screen.scr.getmaxyx()
-        gap = 2 if h >= 22 else 1         # blank rows between the blocks when there is room
-        y_tabs = 1 + gap
-        y_search = y_tabs + gap
-        return h, w, y_tabs, y_search, y_search + gap
-
-    def draw(self, refresh=True):
-        scr, th = self.screen.scr, self.screen.th
-        scr.erase()
-        h, w, y_tabs, y_search, y_head = self.layout()
-        if h < 10 or w < 40:
-            put(scr, 0, 1, "TRuffle", th.brand)
-            put(scr, 1, 1, "Terminal too small", th.err)
-            put(scr, 2, 1, "min. 40 x 10", th.hint)
-        else:
-            self.draw_frame()
-            self.draw_commands(y_tabs, w)
-            self.draw_search(y_search, w)
-            self.draw_table(y_head, h, w)
-        if refresh:
-            scr.refresh()
-
-    def draw_frame(self):
-        th, sym, lst = self.screen.th, self.screen.sym, self.list
-        shown = sum(1 for d in lst.view if d.origin != "group")
-        right = "%d/%d devices" % (shown, len(lst.devices))
-        if len(lst.view) > shown:               # group rows: "@" alone finds no device at all
-            found = len(lst.view) - shown
-            right = "%d group%s %s %s" % (found, "" if found == 1 else "s", sym["sep"], right)
-        if self.creds.own:
-            right = "%s %s %s" % (self.creds.own.user, sym["sep"], right)
-        if self.creds.local:
-            right = "local: %s %s %s" % (self.creds.local.user, sym["sep"], right)
-        if self.creds.server:
-            right = "ts local: %s %s %s" % (self.creds.server.user, sym["sep"], right)
-        if lst.marked:
-            right = "%d marked %s %s" % (len(lst.marked), sym["sep"], right)
-        if self.panes.mine:
-            right = "%d tmux %s %s" % (len(self.panes.mine), sym["sep"], right)
-        # ^P always shows: what nobody can find does not get used (user, 2026-12-08)
-        hints = [("Enter", "run"), (sym["lr"], "command"), ("Tab", "mark"),
-                 ("^P", "save group" if len(lst.marked) >= 2 else "yours"), ("^A", "all"), ("^E", "export"),
-                 ("^G", "settings"), ("^C", "quit")]
-        if self.panes.mine:
-            hints[4:4] = [("^T", "back to tmux"), ("^K", "close tmux")]
-        dev = lst.selected()
-        if dev is not None and dev.origin in ("typed", "saved"):
-            hints.insert(0, ("^N", "save" if dev.origin == "typed" else "change"))
-        esc = self.escape_step()
-        if esc:                    # what the next ESC does - it depends on what is set (D50)
-            hints.insert(0, ("ESC", esc[1]))
-        if self.ping_running():
-            footer, attr = "ping %d%%" % self.batch.percent, th.wait
-        else:
-            # the credit only where it costs no key hint
-            room = self.screen.scr.getmaxyx()[1] - 2 - sum(len(k) + len(t) + 3 for k, t in hints)
-            footer, attr = (CREDIT if room >= len(CREDIT) + 2 else ""), th.placeholder
-        self.screen.draw_frame("Device Manager", right, hints=hints, footer_right=footer, footer_attr=attr)
-
-    def draw_commands(self, y, w):
-        scr, th, sym = self.screen.scr, self.screen.th, self.screen.sym
-        if 2 + sum(len(c) + 3 for c in COMMANDS) <= w:
-            x = 2
-            for i, name in enumerate(COMMANDS):
-                put(scr, y, x, " %s " % name, th.tab_active if i == self.cmd else th.tab)
-                x += len(name) + 3
-        else:                                       # narrow terminal: only the selected command
-            name = COMMANDS[self.cmd]
-            put(scr, y, 2, sym["lt"], th.tab)
-            put(scr, y, 4, " %s " % name, th.tab_active)
-            put(scr, y, 7 + len(name), sym["gt"], th.tab)
-
-    def draw_search(self, y, w):
-        """The search line: "-" and "field:" parts of terms are highlighted."""
-        scr, th, sym, query = self.screen.scr, self.screen.th, self.screen.sym, self.list.query
-        put(scr, y, 2, sym["prompt"], th.prompt)
-        x = 5
-        for part in re.split(r"(\s+)", query[-(w - 9):]):
-            neg = part[:1] if len(part) > 1 and part[0] in "-'" else ""
-            body = part[len(neg):]
-            name, sep, value = body.partition(":")
-            neg_attr = th.err if neg == "-" else th.key
-            if known_field(body.lower(), self.list.fields):
-                pieces = [(neg, neg_attr), (name + sep, th.key), (value, th.text)]
-            else:
-                pieces = [(neg, neg_attr), (body, th.text)]
-            for text, attr in pieces:
-                put(scr, y, x, text, attr)
-                x += len(text)
-        put(scr, y, x, " ", th.cursor)
-        if not query:
-            put(scr, y, 7, "type to search %s ab12s34  @group  *-w4  w3|w4  type:core  ping:down  -test" % sym["sep"],
-                th.placeholder)
-
-    def draw_table(self, y_head, h, w):
-        scr, th, sym, lst = self.screen.scr, self.screen.th, self.screen.sym, self.list
-        widths = lst.widths
-        for row in lst.view:
-            # The columns are as wide as the DEVICES need; the rows above them have names of
-            # their own - an address longer than any device's, "@labor-core" - and a group cut
-            # to "@labor-c…" is the one thing its row is there to say.
-            if row.origin not in ("typed", "group"):
-                break                                  # those rows are the first ones (refilter)
-            widths = ([max(n, min(40, len(c))) for n, c in zip(widths, row.cells)]
-                      + widths[len(row.cells):])
-        widths = fit_widths(widths, w - TABLE_X - 3 - 2 * (len(widths) - 1))
-        labels = [label for _, label in lst.columns] + [label for label, _, _ in STATUS_COLUMNS]
-        x = TABLE_X
-        for i, label in enumerate(labels):
-            label = label.upper()
-            put(scr, y_head, x, fit(label, widths[i], sym["more"]), th.head)
-            x += widths[i] + 2
-        put(scr, y_head + 1, TABLE_X, sym["hline"] * (sum(widths) + 2 * (len(widths) - 1)), th.rule)
-
-        y_body = y_head + 2
-        self.body_h = body_h = max(1, h - 2 - y_body)
-        self.scroll_to_cursor()
-        if not lst.view:
-            if lst.load_error:
-                text, attr = lst.load_error, th.err
-            elif lst.devices and lst.query.strip().startswith("@") and len(lst.query.split()) == 1:
-                text, attr = ("No group '%s'  %s  %s" % (
-                    lst.query.strip(), sym["sep"], "^P lists yours: " + "  ".join("@" + n for n in lst.groups)
-                    if lst.groups else "mark 2+ devices with Tab, then ^P saves them as one"), th.placeholder)
-            elif lst.devices:
-                hint = field_hint(lst.query, lst.fields)
-                text, attr = "No device matches '%s'  %s  %s" % (
-                    lst.query, sym["sep"], "%s is a column - did you mean  %s ?" % (hint.partition(":")[0], hint)
-                    if hint else "ESC clears the search"), th.placeholder
-            else:
-                text, attr = "The device list is empty", th.placeholder
-            put(scr, y_body + 1, TABLE_X, text, attr)
-        now = time.time()
-        for row, d in enumerate(lst.view[self.top:self.top + body_h]):
-            self.draw_row(y_body + row, w, d, widths, self.top + row == lst.cursor, now)
-        if len(lst.view) > body_h:
-            self.draw_scrollbar(y_body, body_h, w)
-
-    def scroll_to_cursor(self):
-        lst, body_h = self.list, self.body_h
-        if lst.cursor < self.top:
-            self.top = lst.cursor
-        elif lst.cursor >= self.top + body_h:
-            self.top = lst.cursor - body_h + 1
-        self.top = max(0, min(self.top, len(lst.view) - body_h))
-
-    def draw_row(self, y, w, d, widths, sel, now):
-        scr, th, sym = self.screen.scr, self.screen.th, self.screen.sym
-        if sel:
-            put(scr, y, 1, sym["marker"], th.marker)
-            put(scr, y, 2, " " * (w - 4), th.sel)
-        if d.origin == "group":                    # before the mark: a device may share its name
-            put(scr, y, 2, "@", th.age_sel if sel else th.hint)
-        elif d.key in self.list.marked:
-            put(scr, y, 2, "+", th.mark_sel if sel else th.mark)
-        elif d.origin == "saved":                  # one of yours, not in the list (D55)
-            put(scr, y, 2, "*", th.age_sel if sel else th.hint)
-        x = TABLE_X
-        marks = self.list.found.get(d, (0, {}))[1]
-        if d.origin == "group":
-            # its devices, in the columns a group has nothing to put in - the whole point of
-            # the row is telling two groups of overlapping switches apart (user, 2026-12-10)
-            hint = ", ".join(self.list.groups.get(d.name, ()))
-        else:
-            hint = d.origin == "typed" and ("manual login as %s %s ^N saves it" % (d.user, sym["sep"])
-                                            if d.user else "not in the list %s ^N saves it" % sym["sep"])
-        for i, value in enumerate(d.cells):
-            put(scr, y, x, fit(value, widths[i], sym["more"]), th.sel if sel else th.text)
-            visible = len(value) if len(value) <= widths[i] else widths[i] - 1
-            if len(d.lcells[i]) != len(value):     # lower() changed the length: positions unreliable
-                visible = 0
-            for pos in marks.get(i, ()):           # letters that matched the search
-                if pos < visible:
-                    put(scr, y, x + pos, value[pos], th.match_sel if sel else th.match)
-            x += widths[i] + 2
-        if hint:
-            at, room = row_hint_slot(d.cells, widths, TABLE_X, w,
-                                     any(self.results.get(kind, d.host) for kind in KINDS))
-            if room:
-                put(scr, y, at, fit(hint, room, sym["more"]), th.age_sel if sel else th.hint)
-        for k, kind in enumerate(KINDS):
-            state = self.results.get(kind, d.host)
-            width = widths[len(d.cells) + k]
-            if state:
-                word, age, stale = status_cell(state, self.results.taken(kind, d.host), now, width, sym["dot"])
-                put(scr, y, x, fit(word, width), th.status(state, sel, stale))
-                if age:
-                    put(scr, y, x + len(word) + 1, age, th.age_sel if sel else th.age)
-            x += width + 2
-
-    def draw_scrollbar(self, y_body, body_h, w):
-        scr, th, sym, n = self.screen.scr, self.screen.th, self.screen.sym, len(self.list.view)
-        thumb = max(1, body_h * body_h // n)
-        pos = self.top * (body_h - thumb) // max(1, n - body_h)
-        for row in range(body_h):
-            inside = pos <= row < pos + thumb
-            put(scr, y_body + row, w - 1, sym["thumb"] if inside else sym["track"], th.marker if inside else th.rule)
 
     # -- main loop ----------------------------------------------------------------------
 
@@ -377,7 +177,7 @@ class App(object):
     def handle(self, key):
         """One key on the main screen.  Returns False to quit."""
         lst = self.list
-        moves = {"UP": -1, "DOWN": 1, "PGUP": -self.body_h, "PGDN": self.body_h}
+        moves = {"UP": -1, "DOWN": 1, "PGUP": -self.view.body_h, "PGDN": self.view.body_h}
         if key == "PASTE":
             # Pasted text is text: no Enter runs a command, no Tab marks a device.
             if key.as_text():
@@ -406,8 +206,6 @@ class App(object):
             self.escape()
         elif key == "CTRL_A":
             self.mark_all()
-        elif key == "CTRL_E":
-            self.export()
         elif key == "CTRL_T":
             self.actions.reattach()
         elif key == "CTRL_K":
@@ -506,24 +304,6 @@ class App(object):
                          % (len(view), "" if len(view) == 1 else "s", len(lst.marked)))
         if "is:marked" in lst.query.lower():
             lst.refilter()
-
-    def export(self):
-        """Ctrl-E: the devices in the current view, with their results, as a CSV in your
-        home folder (D50)."""
-        lst = self.list
-        devices = [d for d in lst.view if d.origin != "group"]      # a group has no CSV row
-        if not devices:
-            self.message("Nothing to export - the search shows no device")
-            return
-        try:
-            path = export_csv(export_path(), devices, lst.headers, lst.delimiter, self.results)
-        except OSError as e:
-            self.message("cannot write the export: %s" % (e.strerror or e), error=True, seconds=12)
-            return
-        home = os.path.expanduser("~")
-        shown = "~" + path[len(home):] if path.startswith(home + os.sep) else path
-        self.message("Exported %d device%s to %s"
-                     % (len(devices), "" if len(devices) == 1 else "s", shown), seconds=15)
 
     # -- commands -----------------------------------------------------------------------
 

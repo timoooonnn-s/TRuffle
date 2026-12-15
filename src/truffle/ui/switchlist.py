@@ -16,7 +16,6 @@ class SwitchList(object):
         self.columns = list(cfg.columns)
         self.widths = []
         self.fields = {}               # lower-case header / label -> CSV header (for field:value)
-        self.headers, self.delimiter = [], ";"     # of the CSV, for the export
         self.picked = {"name": "Name", "host": "IP"}     # the name and address columns
         self.issues = []
         self.load_error = None
@@ -43,16 +42,10 @@ class SwitchList(object):
             self.load_error = str(e)
             self.columns, self.picked = [("Name", "Name"), ("IP", "IP")], {"name": "Name", "host": "IP"}
             self.fields = Fields(["Name", "IP"], self.columns)
-            # The export reads `headers`, and a saved device's values are keyed by
-            # `picked`: both have to be the fallback, or Ctrl-E writes a CSV with the
-            # result columns and nothing else - no name, no address (the headers of an
-            # earlier good load name columns these devices do not have).
-            self.headers = [h for h, _ in self.columns]
             self.loaded = []
         else:
             self.load_error = None
             self.loaded, self.columns, self.picked = devices, columns, picked
-            self.headers, self.delimiter = headers, report["delimiter"]
             self.fields = Fields(headers, columns)
             self.issues = data_issues(devices, report["lines"], report["issues"], picked["name"])
         self.loaded += [self.make_device(name, host, "saved", login, user)

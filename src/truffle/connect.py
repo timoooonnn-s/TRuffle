@@ -109,7 +109,7 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
             if log is not None:
                 log.close()
         result.log_path = log.path if log is not None else None
-        if command is not None:          # recorded, so `details` and the export say so too
+        if command is not None:          # recorded, so `details` says so too
             result.without_wrapper = "connected with plain ssh - %s could not be run" % wrapper
         if cfg.live.debug:
             error = write_debug_report(cfg, name, host, argv, password, result)

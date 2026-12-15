@@ -140,7 +140,7 @@ All keys: [Keys](#keys) or the **help** command inside TRuffle. If something loo
   + ber-core-02   192.0.2.7     ber       Core switch Berlin   VSP7400    ● up 5m     ● ok 3d
 
 ───────────────────────────────────────────────────────────────────────────────────────────────
-  ESC clear search  Enter run  ←→ command  Tab mark  ^A all  ^E export  ^G settings
+  ESC clear search  Enter run  ←→ command  Tab mark  ^A all  ^G settings
 ```
 
 From top to bottom:

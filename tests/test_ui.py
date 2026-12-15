@@ -10,7 +10,7 @@ import types
 import unittest
 
 from support import SRC, FakeWin, TempDir, args
-from truffle import config, credentials, export, inventory, results, state, tmux
+from truffle import config, credentials, inventory, results, state, tmux
 from truffle.results import Results
 from truffle import theme as apptheme
 from truffle.ui import actions, dialogs, draw, keys, pages, switchlist, theme
@@ -299,7 +299,7 @@ class TestFooterHints(unittest.TestCase):
     silently cost `^C quit` on a standard 80-column PuTTY (user, 2026-12-08)."""
 
     FOOTER = [("Enter", "run"), ("←→", "command"), ("Tab", "mark"), ("^P", "yours"),
-              ("^A", "all"), ("^E", "export"), ("^G", "settings"), ("^C", "quit")]
+              ("^A", "all"), ("^G", "settings"), ("^C", "quit")]
 
     def fit(self, hints, room):
         shown, dropped = draw.fit_hints(hints, room, 3, marker=3)
@@ -310,8 +310,17 @@ class TestFooterHints(unittest.TestCase):
         self.assertEqual(keys, [k for k, _ in self.FOOTER])
         self.assertFalse(dropped)
 
+    def full_width(self):
+        return sum(len(key) + len(label) + 3 for key, label in self.FOOTER) - 3
+
+    def test_the_whole_row_fits_a_standard_80_column_terminal(self):
+        """What the footer is held to.  Cutting Ctrl-E bought back 9 columns of it."""
+        self.assertLessEqual(self.full_width(), 80, "the footer no longer fits 80 columns")
+
     def test_the_first_and_the_way_out_survive_a_narrow_one(self):
-        for room in (76, 60, 40, 20):
+        # Derived, not a number: this used to say 76, which stopped forcing a drop at all
+        # the day the footer got shorter - and then proved nothing.
+        for room in (self.full_width() - 1, 60, 40, 20):
             keys, dropped = self.fit(self.FOOTER, room)
             self.assertEqual(keys[0], "Enter", room)
             self.assertEqual(keys[-1], "^C", room)
@@ -623,24 +632,6 @@ class TestTypedAndSavedDevices(TempDir):
         lst.set_query("10.0.0.8")
         self.assertEqual(lst.selected().cells, ["10.0.0.8", "10.0.0.8"])
 
-    def test_the_export_still_names_them_without_a_device_list(self):
-        """Ctrl-E reads `headers` from the list; without one it stayed empty, and the CSV
-        came out with the five result columns and nothing else - no name, no address,
-        while the footer said "Exported 1 device"."""
-        conf = self.write("c.conf", "[truffle]\ndata = %s/nope.csv\n" % self.tmp)
-        st = state.UserState(os.path.join(self.tmp, "st"))
-        st.save_device("10.0.0.9", "lab-box")
-        lst = switchlist.SwitchList(config.load_config(args(config=conf)), st, Results())
-        lst.load()
-        path = export.export_csv(os.path.join(self.tmp, "e.csv"), lst.view, lst.headers,
-                                 lst.delimiter, lst.results)
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            rows = list(csv.reader(f, delimiter=lst.delimiter))
-        self.assertEqual(rows[0][:2], ["Name", "IP"])
-        self.assertEqual(rows[1][:2], ["lab-box", "10.0.0.9"])
-
-
-class TestPaneSessions(unittest.TestCase):
     def test_a_session_noticed_as_ended_elsewhere_is_still_reported(self):
         """D45 review: Ctrl-T / Ctrl-G l refreshed the list and threw away which sessions
         had ended, so their panes' results were never picked up."""

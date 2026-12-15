@@ -44,7 +44,6 @@ STATE_NAME = NAME                       # ~/.config/truffle, ~/.local/state/truf
 TMUX_PREFIX = NAME + "-"                # tmux session names: truffle-143000
 TMUX_OPTION = "@" + NAME + "-"          # tmux session options: @truffle-sync
 RUNTIME_PREFIX = NAME + "-"             # the handover's 0700 directory
-EXPORT_PREFIX = NAME + "-export-"       # truffle-export-20261215-143000.csv
 
 def private_dir(path):
     """Create `path`, and anything above it that we create on the way, 0700 - so nobody

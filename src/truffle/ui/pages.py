@@ -11,6 +11,7 @@ from ..credentials import minutes_text
 from ..inventory import data_age, days_ago
 from ..logs import keep_text
 from ..results import SSH_FAILED
+from ..terminal import which
 from ..tmux import MAX_PANES, back_key
 from .theme import BANNER
 
@@ -23,6 +24,19 @@ def written_text(cfg):
     if days is None:
         return ""
     return ", written %s - %s" % (time.strftime("%Y-%m-%d", time.localtime(written)), days_ago(days))
+
+
+SEP_HINT = "\u2022"
+
+
+def ssh_text(cfg):
+    """Which ssh actually runs.  A wrapper that is not installed is the one setup problem
+    you cannot see from inside TRuffle - the connection just quietly uses plain ssh."""
+    program = cfg.ssh_command[0]
+    found = which(program)
+    if found:
+        return " ".join([found] + cfg.ssh_command[1:])
+    return "%s NOT FOUND - connecting with plain ssh instead" % program
 
 
 def help_sections(cfg, switches):
@@ -39,7 +53,6 @@ def help_sections(cfg, switches):
         ("item", "Tab  Shift-Tab", "mark / unmark for several at once (kept across searches)"),
         ("item", "^A", "mark all devices of this search (again: unmark them)"),
         ("item", "^P", "your groups and devices (Enter, Del); with 2+ marked: save them as a group"),
-        ("item", "^E", "export this search with its results to a CSV in your home folder"),
         ("item", "^G  ^R  ^L  ^C", "settings, reload list, redraw, quit"),
         ("section", "Search"),
         ("item", "ab12s34  ab 12 s34", "each piece starts a part of the name (ab-12-s34-w4)"),
@@ -75,7 +88,12 @@ def help_sections(cfg, switches):
         ("item", "Config files", ", ".join(cfg.files) or "none (defaults)"),
         ("item", "State / results", cfg.state_dir),
         ("item", "Logs", "%s  (^G f lists them)" % cfg.log_dir),
-    ]
+        ("item", "ssh", ssh_text(cfg)),
+        ("item", "Theme / colour", "%s  %s  ssh output: %s" % (
+            cfg.live.theme, SEP_HINT,
+            " ".join(cfg.highlight_command) if cfg.highlight_command
+            else "the theme's colours" if cfg.live.highlight else "not coloured")),
+    ] + [("item", "Retired option", "%s - ignored, delete the line" % r) for r in cfg.retired]
 
 
 def help_lines(th, cfg, switches):
