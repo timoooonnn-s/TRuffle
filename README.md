@@ -201,8 +201,9 @@ From top to bottom:
 
 In full-screen output (ping, details, help, log files): `↑` `↓` `PgUp` `PgDn` scroll, and `ESC` / `Enter` / `q` closes.
 
-**No mouse.** TRuffle is keyboard-only on purpose, so selecting text in PuTTY or Tabby works
-normally — no Shift needed.
+**No mouse on this screen.** TRuffle's own list is keyboard-only on purpose, so selecting text in PuTTY
+or Tabby works normally - no Shift needed. Its [tmux panes](#several-devices-at-once-tmux) are the other
+way round: the mouse is on there so the wheel scrolls, and `Ctrl-b m` turns it off for a selection.
 
 ## Commands
 
@@ -344,6 +345,7 @@ ones it left out and **keeps those marked**, so the next `Enter` opens the rest.
 | switch between panes | `Ctrl-b o`, or `Ctrl-b` and an arrow key |
 | make one pane full screen (and back) | `Ctrl-b z` |
 | type into **one** pane only / into all again | `Ctrl-b S` (sync off / on) |
+| select text without `Shift` for a moment | `Ctrl-b m` (mouse off / on) |
 | log out of one device | `exit` in that pane; its pane closes |
 
 **Synchronized panes are on by themselves** - what you type goes to every pane - but only once **every
@@ -352,6 +354,13 @@ logins on one RADIUS account is how it gets locked. The status bar shows `SYNC` 
 switches it (bound only if your tmux has nothing on `S` yet - otherwise the status bar names
 `Ctrl-b :setw synchronize-panes`). Sessions with a [console](#several-consoles-at-once) pane never go
 sync: a terminal-server line has a login of its own.
+
+**The mouse is on by itself too**, so the wheel scrolls a pane's history - the first thing you reach for
+in a pane that has scrolled away. The cost is tmux's: with the mouse on, tmux owns it, and selecting text
+with the mouse needs **`Shift` held**. `Ctrl-b m` drops it for one Shift-free selection and puts it back
+(bound only if your tmux has nothing on `m` yet - otherwise the status bar names `Ctrl-b :set mouse`).
+Only TRuffle's own sessions: `mouse` is a tmux **session** option, so your own tmux keeps what it had.
+A tmux older than 2.1 has no such option and simply stays as it was.
 
 A pane that **did not** get in - a refused login, a device that never answered - holds sync off while it
 sits there waiting for a key. That is deliberate: it is showing a `press any key` prompt, and the key
@@ -454,10 +463,11 @@ What works instead:
 | search the history instead of scrolling it | `Ctrl-b [` , then `Ctrl-s` (or `/` with `mode-keys vi`) |
 | **a whole config dump** | the [session log](#session-logging) has it: switch it on (`Ctrl-G` `l`) before you run the command |
 | paste tmux's buffer into a pane | `Ctrl-b ]` |
-| scroll with the **wheel** | `set -g mouse on` in your `~/.tmux.conf` — then selecting text with the mouse needs `Shift` held |
+| scroll with the **wheel** | already on in TRuffle's sessions — selecting text with the mouse then needs `Shift` held, and `Ctrl-b m` turns it off for a moment |
 
 TRuffle's own sessions keep **20000 lines** per pane (tmux's own default is 2000, which is the usual reason
-something "isn't there any more"). The mouse is whatever your own tmux says.
+something "isn't there any more") and have the **mouse on** (`Ctrl-b m` toggles it), both for its sessions
+only - your own tmux keeps its settings.
 
 Getting the copy into your **local** clipboard is your tmux's job, not TRuffle's: `set-clipboard` is a
 tmux **server** option, so setting it would change every tmux session on the machine and not just
@@ -1008,7 +1018,7 @@ A second TRuffle window of yours that logs at the same time shows up in the list
 | A sentence in a window stops mid-word, with or without a `…` | Fixed in 2.6: the windows wrap their text and grow for it. A `…` is now left only when the screen is too **short** for the window to grow - make the terminal a few rows taller. See [terminal size](#1-check-the-requirements) |
 | In a tmux pane I can't scroll back with the scrollbar or the wheel to copy something | tmux owns that history and your terminal cannot reach it — `Ctrl-b [` scrolls it; for a whole config dump switch the [session log](#session-logging) on first. [The whole story](#scrolling-back-and-copying-in-a-pane) |
 | It scrolls back, but only a screenful or two | tmux keeps 2000 lines per pane by default. TRuffle keeps 20000 on its own sessions; for the panes you open yourself put `set -g history-limit 50000` in `~/.tmux.conf` ([example](tmux.conf.example)) |
-| The mouse is tmux's in TRuffle's panes although I never asked for it | your own `~/.tmux.conf` has `set -g mouse on` and TRuffle's sessions inherit it - TRuffle leaves your tmux's mouse setting alone |
+| The mouse is tmux's in TRuffle's panes and I want to select text without `Shift` | TRuffle turns the mouse on in its own sessions so the wheel scrolls. `Ctrl-b m` turns it off for that session - your own tmux sessions are not touched |
 | Screen garbled, or still the old size after resizing the window | `Ctrl-L`. TRuffle follows a resize within a fraction of a second, also after an ssh session; if not, `Ctrl-L` redraws |
 | Every ssh shows `failed`, even good logins | Run `truffle --check`: if `ssh results` says `NOT RELIABLE`, TRuffle cannot see sessions start on this system - send the output. Also check `ssh_options` has no `-T` / `RequestTTY=no` |
 | Not sure what's wrong | `truffle --check` |

@@ -52,6 +52,8 @@ set -g set-clipboard external
 # mouse.  The cost: tmux then OWNS the mouse, so the terminal's own select-to-copy needs
 # SHIFT held down, in every pane, all day.  Worth it for some people and not for others,
 # which is why the toggle below matters more than the default.
+# TRuffle's OWN sessions already set both of these for themselves - these two lines are
+# for your other tmux sessions.
 set -g mouse on
 
 # Ctrl-b m toggles the mouse, so you can drop it for one Shift-free selection and put it

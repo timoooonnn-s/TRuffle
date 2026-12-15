@@ -85,6 +85,7 @@ def enter_session(session):
 SYNC_OPTION = "@truffle-sync"            # session option: turn sync on once all panes are in
 READY_OPTION = "@truffle-in-"            # + pane number: that pane is logged in (or gave up)
 SYNC_KEY = "S"                           # Ctrl-b S toggles sync - bound only if it is free
+MOUSE_KEY = "m"                          # Ctrl-b m toggles the mouse - likewise
 
 
 def tmux_output(*args):
@@ -95,21 +96,39 @@ def tmux_output(*args):
         return None
 
 
-def bind_sync_key():
-    """Bind Ctrl-b S to toggle synchronized panes, unless your tmux already uses S.  Key
-    bindings belong to the whole tmux server, so an existing one is never replaced.
-    Returns the key text for the status bar."""
+def prefix_binding(key):
+    """The words of the Ctrl-b <key> binding, or None when the key is free.  Key bindings
+    belong to the whole tmux server, so one of your own is never replaced."""
     keys = tmux_output("list-keys", "-T", "prefix") or ""
-    bound = [line.split() for line in keys.splitlines()]
-    mine = next((words for words in bound if words[3:4] == [SYNC_KEY]), None)
-    if mine is None:
+    return next((words for words in (line.split() for line in keys.splitlines())
+                 if words[3:4] == [key]), None)
+
+
+def bind_sync_key():
+    """Bind Ctrl-b S to toggle synchronized panes, unless your tmux already uses S.
+    Returns the key text for the status bar."""
+    bound = prefix_binding(SYNC_KEY)
+    if bound is None:
         # an escaped ";" stays inside the binding - a bare one would end bind-key right there
         tmux_try("bind-key", "-T", "prefix", SYNC_KEY, "set-window-option", "synchronize-panes", "\\;",
                  "display-message", "sync #{?pane_synchronized,ON - typing goes to all panes,off}")
-        return "Ctrl-b %s" % SYNC_KEY
-    if "synchronize-panes" in mine:
-        return "Ctrl-b %s" % SYNC_KEY            # ours, from an earlier session
-    return "Ctrl-b :setw synchronize-panes"
+    elif "synchronize-panes" not in bound:       # yours, not ours: leave it alone
+        return "Ctrl-b :setw synchronize-panes"
+    return "Ctrl-b %s" % SYNC_KEY
+
+
+def bind_mouse_key():
+    """Bind Ctrl-b m to toggle the mouse, unless your tmux already uses m.  With the mouse
+    on, tmux OWNS it: the terminal's own select-to-copy then needs SHIFT held, in every
+    pane - so the toggle matters more than the default (tmux.conf.example).  No -g, so it
+    switches the session you are in and not every tmux session on the machine."""
+    bound = prefix_binding(MOUSE_KEY)
+    if bound is None:
+        tmux_try("bind-key", "-T", "prefix", MOUSE_KEY, "set-option", "mouse", "\\;",
+                 "display-message", "mouse #{?mouse,ON - Shift selects text,off}")
+    elif "mouse" not in bound:                   # yours, not ours: leave it alone
+        return "Ctrl-b :set mouse"
+    return "Ctrl-b %s" % MOUSE_KEY
 
 
 def pane_logged_in(pane):
@@ -296,6 +315,12 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
     consoles = any(t.console for t in targets)
     tmux_try("set-window-option", "-t", session, "synchronize-panes", "off")
     sync_key = bind_sync_key()
+    # The mouse: the wheel scrolls a pane's history, which is what you reach for first in a
+    # pane that has scrolled away (user, 2026-12-15).  A SESSION option, unlike
+    # set-clipboard - our sessions get it and your own tmux keeps whatever it had.  tmux
+    # then owns the mouse, so selecting text needs SHIFT: Ctrl-b m drops it for a moment.
+    tmux_try("set-option", "-t", session_target(session), "mouse", "on")
+    mouse_key = bind_mouse_key()
     if not consoles and len(targets) > 1:
         tmux_try("set-option", "-t", session_target(session), SYNC_OPTION, "on")
         sync_when_all_in(session)            # every pane may be in already
@@ -306,9 +331,11 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
     # when you switch it yourself.
     tmux_try("set-option", "-t", session, "status-right",
              "#{?pane_synchronized,#[reverse] SYNC: typing goes to ALL panes #[noreverse]  ,}"
-             " %s = back to TRuffle   %s = sync on/off   Ctrl-b o = next pane   Ctrl-b [ = scroll/copy "
-             % (back_key(), sync_key) + ("  console: log out, then Ctrl-Q " if consoles else ""))
-    tmux_try("set-option", "-t", session, "status-right-length", "190")
+             " %s = back to TRuffle   %s = sync on/off   %s = mouse (Shift selects)   "
+             "Ctrl-b o = next pane   Ctrl-b [ = scroll/copy "
+             % (back_key(), sync_key, mouse_key)
+             + ("  console: log out, then Ctrl-Q " if consoles else ""))
+    tmux_try("set-option", "-t", session, "status-right-length", "230")
     return session, panes
 
 

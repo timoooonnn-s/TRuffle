@@ -11,7 +11,7 @@ import time
 import unittest
 
 from support import FAKE_SSH, LAUNCHER, PrivateTmux
-from truffle.tmux import MAX_PANES
+from truffle.tmux import MAX_PANES, MOUSE_KEY
 
 SESSION = "uitest-%d" % os.getpid()     # not truffle-*: TRuffle would count it as its own
 TMUX = PrivateTmux()
@@ -99,6 +99,9 @@ class TmuxHarness(unittest.TestCase):
 
     def sync(self, session):
         return tmux("show-window-options", "-v", "-t", "=" + session, "synchronize-panes").strip()
+
+    def session_option(self, session, option):
+        return tmux("show-options", "-v", "-t", "=%s:" % session, option).strip()
 
     def pane_showing(self, session, text, timeout=20):
         """The one pane of that session that shows text - the one that failed, say, while
@@ -799,6 +802,24 @@ class UiSmokeTest(TmuxHarness):
         pane = self.panes(session)[0]
         self.assertIn("SYNC", tmux("display-message", "-p", "-t", pane, "#{T:status-right}"))
         self.assertIn("synchronize-panes", tmux("list-keys", "-T", "prefix", "S"))     # Ctrl-b S toggles
+
+    def test_the_mouse_is_on_in_our_sessions_and_toggles(self):
+        """The wheel scrolls a pane's history without anyone's tmux.conf (user,
+        2026-12-15).  Only in TRuffle's own sessions - `mouse` is a session option - and
+        Ctrl-b m is there to drop it for a Shift-free selection."""
+        before = tmux("show-options", "-gv", "mouse").strip()         # your own tmux
+        self.mark_two_and_ssh("secret")
+        session = self.wait_for_session()
+        self.wait_until("the mouse is on in our session", lambda: self.session_option(session, "mouse"), "on")
+        self.assertIn("mouse", tmux("list-keys", "-T", "prefix", MOUSE_KEY))
+        self.assertIn("= mouse (Shift selects)", self.session_option(session, "status-right"))
+        # What that key runs, not the key itself: a prefix key is handled by an ATTACHED
+        # client and this harness has none, so the binding's own command is what is tried -
+        # `mouse` with no value, which is what makes it a toggle and not a switch-on.
+        tmux("set-option", "-t", "=%s:" % session, "mouse")
+        self.assertEqual(self.session_option(session, "mouse"), "off")
+        self.assertEqual(tmux("show-options", "-gv", "mouse").strip(), before,
+                         "your own tmux must keep the mouse setting it had")
 
     def test_sync_comes_on_once_the_pane_that_failed_is_closed(self):
         """A pane that did not get in holds sync off - what you typed would go into its
