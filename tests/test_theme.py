@@ -7,6 +7,7 @@ file that is silently half-ignored, and a broken file taking the program down wi
 """
 
 import configparser
+import itertools
 import os
 import tempfile
 import unittest
@@ -290,6 +291,21 @@ class TestDerived(unittest.TestCase):
         self.assertEqual(got.tmux["border"], got.colours["line"])
         self.assertEqual(got.highlight["up"], got.colours["ok"])
         self.assertEqual(got.highlight["ip"], got.colours["accent"])
+
+    def test_no_two_things_in_ssh_output_get_the_same_colour(self):
+        """The highlight colours are all shown in ONE stream, so any two of them being
+        equal is a defect by construction - no curated list of pairs needed, which is how
+        moss shipped with `accent` = `ok` = 150 and painted an IP address and the word
+        "up" identically.  `text` is excluded: it is the terminal's own by default."""
+        for key in theme.theme_keys():
+            hl = theme.load_theme(key)[0].highlight
+            names = sorted(n for n in hl if n != "text")
+            for a, b in itertools.combinations(names, 2):
+                if hl[a][0] < 0 or hl[b][0] < 0:
+                    continue                      # the terminal's own: nothing to compare
+                self.assertNotEqual(hl[a][0], hl[b][0],
+                                    "%s: ssh output draws %s and %s both in colour %d"
+                                    % (key, a, b, hl[a][0]))
 
     def test_every_pattern_the_highlighter_colours_has_a_colour(self):
         """Highlighter asks the theme for one colour per pattern by name, and the theme

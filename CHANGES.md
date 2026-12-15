@@ -72,6 +72,12 @@ Found by reading the code against itself, and by driving the screens in tests:
   title bar and the key row sat on the bottom frame.
 - `.gitignore` matched `truffle.conf` at any depth, so `themes/truffle.conf` — the default
   theme — was silently not committed. The bundle had the same bug.
+- `moss` painted an IP address and the word "up" the same colour in ssh output, because
+  its `accent` and its `ok` were both 150. The theme check compared a curated list of role
+  pairs and that pair was not on it; the highlight colours are all shown in one stream, so
+  they are now checked for being distinct outright, which needs no list.
+- `accent` was documented as "a second accent". It has exactly one use: IP addresses in
+  ssh output. Tuning it for the screen did nothing at all.
 - A broken anchor in the README, and a documented `truffle --logs` that never existed.
 
 ### Restructured
@@ -98,6 +104,31 @@ driven with seeded key sequences at four screen sizes, and again while the windo
 resized between keystrokes — because `put()` clips instead of raising, which is what keeps
 a narrow screen readable and also what hides a layout bug. Two invariants are asserted:
 nothing raises, and the selected row is actually among the rows drawn.
+
+### Measured, and left alone
+
+The colour derivation was looked at with a view to cutting it down, on the grounds that it
+had grown to around 570 lines and that some of it was tuned by trial. That was measured
+rather than argued, and the measurement said the opposite: `readable()` — the part that
+moves a derived colour away from the background it ends up on — is not a rescue path that
+rarely fires. It corrects **10 of `truffle`'s 44 screen colours, and 5 of `paper`'s**.
+Without it `paper` draws matched search letters on the selected row at a contrast ratio of
+**1.37:1**, which is invisible.
+
+The alternative is for themes to state those colours instead of deriving them: about ten
+more roles, so a theme file goes from thirteen lines to twenty-three, every shipped and
+custom theme needs rewriting, and whoever writes one does the contrast arithmetic by hand —
+which is the job this release removed. So the thirteen roles stay.
+
+What was actually available was a deduplication: `derive()` worked out the same answer
+several times over (`win_title`, `win_label`, `win_key` and the tmux status key are one
+colour, walked for contrast four times), and twenty-three palette names were written out
+one per line where three values and two loops say it. Every derived colour of every theme
+is byte-for-byte what it was.
+
+Worth knowing: **what ssh shows is the simplest part of all of it.** Those eight colours
+come straight off the roles with no arithmetic anywhere — there was nothing there to trim,
+and nothing there at risk.
 
 ### Known and deliberate
 

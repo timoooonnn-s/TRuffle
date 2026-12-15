@@ -5,7 +5,7 @@ Writing a theme is meant to be a two-minute job, so a theme file names ROLES - w
 colour is FOR - and everything else is worked out from them (colour.py):
 
     brand   the program name, headings, keys      ok     ping up, ssh ok
-    accent  a second accent                       bad    ping down, ssh failed, errors
+    accent  IP addresses in what ssh shows        bad    ping down, ssh failed, errors
     text    normal text                           warn   a check still running
     dim     hints, ages, anything quiet           panel  a dialog window  (fg bg)
     line    rules and frames                      field  an input field   (fg bg)
@@ -147,37 +147,22 @@ def derive(roles):
         because it is a different role."""
         return brand[0] if brand[0] != DEFAULT else panel[0]
 
+    # Worked out once, not once per name that wants it: both are used again further down,
+    # and `panel_text` costs a contrast walk that used to be made three times over for the
+    # same answer.
+    branded = add_flags(brand, "b")         # the program's own voice
+    panel_text = fg_on(panel_fg(), panel_bg, "b")
+
     palette = {
         # the frame and plain text
         "text": text,
-        "brand": add_flags(brand, "b"),
-        "brand_sub": dim,
-        "info": dim,
-        "hint": dim,
-        "placeholder": dim,
-        "age": dim,
         "rule": line,
         "msg": with_flags(brand, ""),
         "err": add_flags(bad, "b"),
-        "key": add_flags(brand, "b"),
-        "head": add_flags(brand, "b"),
-        "prompt": add_flags(brand, "b"),
-        "marker": add_flags(brand, "b"),
         "tab": with_flags(brand, ""),
         "tab_active": add_flags(select, "b"),
         # the device list
         "sel": select,
-        "mark": mark,
-        "match": match,
-        "up": ok,
-        "down": bad,
-        "wait": warn,
-        # ... and the same on the selected row
-        "mark_sel": on(mark, sel_bg),
-        "match_sel": on(match, sel_bg),
-        "up_sel": on(ok, sel_bg),
-        "down_sel": on(bad, sel_bg),
-        "wait_sel": on(warn, sel_bg),
         "age_sel": fg_on(mix(select[0], sel_bg, 0.35), sel_bg),
         # The cursor: a block in the brand colour - unless the theme left `brand` as the
         # terminal's own colour, which is a legal thing to write.  There is then no
@@ -198,9 +183,6 @@ def derive(roles):
         # and on one that ignores A_DIM the hint merely looks as it did before.
         "win_hint": add_flags(panel, "d"),
         "win_frame": fg_on(mix(panel[0], brand[0], 0.5), panel_bg),
-        "win_title": fg_on(panel_fg(), panel_bg, "b"),
-        "win_label": fg_on(panel_fg(), panel_bg, "b"),
-        "win_key": fg_on(panel_fg(), panel_bg, "b"),
         "win_err": on(bad, panel_bg, "b"),
         "field": field,
         # An idle field is the field's colours on a background moved towards the panel's,
@@ -209,6 +191,20 @@ def derive(roles):
         # text in every field you were not typing in disappeared.
         "field_idle": fg_on(field[0], mix(field[1], panel_bg, 0.45), field[2]),
     }
+    # Several names, one colour.  They are separate names because the UI draws them in
+    # different places and an [overrides] section can part them - a theme that wants its
+    # hints quieter than its ages can say so - but nothing should have to write the same
+    # colour out five times to get that.
+    for spec, names in ((dim, ("brand_sub", "info", "hint", "placeholder", "age")),
+                        (branded, ("brand", "key", "head", "prompt", "marker")),
+                        (panel_text, ("win_title", "win_label", "win_key"))):
+        palette.update(dict.fromkeys(names, spec))
+    # A status cell, and the same cell on the selected row - where the colour was chosen
+    # against the terminal's background and has to be read on the selection's instead.
+    for name, spec in (("up", ok), ("down", bad), ("wait", warn),
+                       ("mark", mark), ("match", match)):
+        palette[name] = spec
+        palette[name + "_sel"] = on(spec, sel_bg)
     # The banner: a gradient from the rule colour up to the brand colour, one step per line
     # of the ASCII art in ui/palette.py.  That file cannot be imported from here (it is a
     # curses module and this one sits below ui/), so the length lives in both places;
@@ -222,8 +218,7 @@ def derive(roles):
                  "mac": dim, "vlan": mark}
     # what a tmux session is styled with (tmux.py)
     tmux = {"border": line, "border_active": with_flags(brand, ""),
-            "title": add_flags(brand, "b"), "status": panel,
-            "status_key": fg_on(panel_fg(), panel_bg, "b")}
+            "title": branded, "status": panel, "status_key": panel_text}
     return palette, highlight, tmux
 
 
