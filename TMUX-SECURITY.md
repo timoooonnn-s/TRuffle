@@ -295,9 +295,16 @@ new login record to audit.
 - TRuffle shows `N tmux` in its top bar the whole time any of its sessions are alive, and names
   them again when you quit, so you cannot forget them silently;
 - `Ctrl-K` closes them all from inside TRuffle after a confirmation;
-- TRuffle forgets the password **10 hours after you typed it** regardless of what you are
-  doing, so a window left running for days cannot keep a live credential. (That only deletes
-  the password from TRuffle. Sessions you are in and panes that are running are never touched.)
+- TRuffle forgets the password **10 hours after you typed it**, so a window left running for
+  days cannot keep a live credential. Be precise about when that happens: the check runs on
+  TRuffle's own screen loop, so it fires while you are *at the device list* — not while you are
+  attached to a tmux session or inside an ssh session, where that loop is not running. A
+  TRuffle that has been sitting inside one session since yesterday still holds the password,
+  and forgets it the moment you come back to the list. The handover socket is closed long
+  before then, so no pane can ask for it in the meantime; what remains is the string in the
+  process, which is the same thing [What we do NOT claim](#what-we-do-not-claim) is about.
+  (Forgetting only deletes the password from TRuffle. Sessions you are in and panes that are
+  running are never touched.)
 
 ---
 

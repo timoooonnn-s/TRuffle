@@ -41,6 +41,32 @@ TMUX_OPTION = "@" + NAME + "-"          # tmux session options: @truffle-sync
 RUNTIME_PREFIX = NAME + "-"             # the handover's 0700 directory
 EXPORT_PREFIX = NAME + "-export-"       # truffle-export-20261215-143000.csv
 
+def private_dir(path):
+    """Create `path`, and anything above it that we create on the way, 0700 - so nobody
+    else can even LIST it.
+
+    os.makedirs applies its `mode` to the last component only; everything above it gets
+    the umask default.  A fresh install therefore left ~/.local/state/truffle at 0755 with
+    a 0700 logs folder inside, which kept the logs private but not their NAMES - every
+    device someone had a session with, and when, readable by anyone on the box.
+
+    A directory that is already there keeps the mode it has.  A log folder an
+    administrator put somewhere deliberate, with a mode they chose, is their decision."""
+    missing, at = [], os.path.abspath(path)
+    while not os.path.isdir(at):
+        missing.append(at)
+        parent = os.path.dirname(at)
+        if parent == at:
+            break
+        at = parent
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    for folder in missing:
+        try:
+            os.chmod(folder, 0o700)
+        except OSError:
+            pass                # someone else owns it, or it went away: not ours to fix
+
+
 # The install folder: the one holding the `truffle` launcher, truffle.conf and data.csv.
 INSTALL_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 LAUNCHER = os.path.join(INSTALL_DIR, NAME)               # what tmux panes and the recorder run

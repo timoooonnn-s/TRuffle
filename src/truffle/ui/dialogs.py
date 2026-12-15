@@ -250,7 +250,7 @@ def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, serve
     while True:
         mode, server_mode = CONSOLE_MODES[mi], SERVER_MODES[si]
         bw = min(74, scr.getmaxyx()[1] - 6)
-        parsed = [parse_console_lines(cfg, t)[0] if t.strip() else None for t in texts]
+        parsed = [parse_console_lines(cfg, t)[0] for t in texts]      # [] = the server itself
         first = next((ls[0] for ls in parsed if ls), None)
         ts_user = user if server_mode == "radius" else server_user
         # The three sentences under the fields, wrapped to the window, which grows for them
@@ -265,6 +265,9 @@ def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, serve
         elif panes > 1:
             info_text, attr = "%d tmux panes%s, the same two logins for all consoles" % (
                 panes, " (%d of them ssh)" % others if others else ""), th.win_hint
+        elif not any(parsed):
+            info_text, attr = "No line: ssh to the terminal server's own CLI. A line is its port: 12 -> %d" % (
+                cfg.console_port_base + 12), th.win_hint
         else:
             info_text, attr = "Line = the port on the terminal server: 12 -> %d. Several: 3 7 12" % (
                 cfg.console_port_base + 12), th.win_hint

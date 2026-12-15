@@ -72,10 +72,15 @@
 # one tmux pane per device and logs them all in with one password.  Needs tmux.  "no" = always one at a time.
 #tmux = yes
 
-# Terminal servers: recognised by NAME, with the same * / ? patterns as the search
-# (several separated by spaces or commas; empty = no terminal servers).  ssh on one asks
-# for the line and logs in as <user>:<7000 + line>:
+# Terminal servers: recognised by NAME, with the same * / ? patterns as the search, or by
+# a COLUMN of the device list - `column=pattern` (several separated by spaces or commas;
+# empty = no terminal servers).  ssh on one asks for the line and logs in as
+# <user>:<7000 + line>:
 #   line 12  ->  timmy:7012@ab-12-ts1-01
+# Leave the line empty in that window to ssh to the terminal server's OWN command line.
+#   console_hosts = *-*-ts?-*          by name
+#   console_hosts = type=console       by the `type` column (any capitalisation)
+#   console_hosts = *-*-ts?-*, type=ts    either one
 #console_hosts = *-*-ts?-*
 
 
@@ -92,7 +97,7 @@
 
 
 # Colours in what ssh shows: interfaces, up/down, addresses, VLANs, in the theme's
-# colours.  Ctrl-G switches it (k).  The session log always stays plain.
+# colours.  Ctrl-G switches it (c).  The session log always stays plain.
 #highlight = yes
 
 # Leave empty to use our own colouring.  Set it to colour ssh output with something the

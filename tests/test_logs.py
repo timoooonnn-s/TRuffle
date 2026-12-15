@@ -3,11 +3,49 @@
 import os
 import shlex
 import shutil
+import stat
 import subprocess
+import tempfile
 import unittest
 
 from support import PrivateTmux, TempDir, args, log_cfg
 from truffle import config, logs, session, tmux
+from truffle import private_dir
+
+
+class TestPrivateDirs(unittest.TestCase):
+    """os.makedirs applies its mode to the LAST component only.  A fresh install left
+    ~/.local/state/truffle at the umask default with a 0700 logs folder inside it - the
+    logs were private, but their NAMES were not, and a log name is every device someone
+    had a session with and when."""
+
+    def modes(self, base, *parts):
+        return [stat.S_IMODE(os.stat(os.path.join(base, p)).st_mode) for p in parts]
+
+    def test_every_folder_made_on_the_way_is_private(self):
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        private_dir(os.path.join(base, "state", "truffle", "logs"))
+        self.assertEqual(self.modes(base, "state", "state/truffle", "state/truffle/logs"),
+                         [0o700, 0o700, 0o700])
+
+    def test_a_folder_that_was_already_there_keeps_the_mode_someone_chose(self):
+        # A log folder an administrator put somewhere deliberate, with a mode they picked,
+        # is their decision - we create, we do not take over.
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        chosen = os.path.join(base, "chosen")
+        os.makedirs(chosen)
+        os.chmod(chosen, 0o755)
+        private_dir(os.path.join(chosen, "logs"))
+        self.assertEqual(self.modes(base, "chosen", "chosen/logs"), [0o755, 0o700])
+
+    def test_making_it_twice_is_not_an_error(self):
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        private_dir(os.path.join(base, "a"))
+        private_dir(os.path.join(base, "a"))
+        self.assertEqual(self.modes(base, "a"), [0o700])
 
 
 class TestSessionLog(TempDir):

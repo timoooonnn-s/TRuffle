@@ -47,7 +47,7 @@ PING_CONFIRM = 200    # pinging more devices than this at once asks first (D50)
 # is set in truffle.conf only (D50: nobody switched it for an hour).
 TOGGLES = [("l", "Session log", "session_log"),
            ("d", "Debug log", "debug"),
-           ("k", "Colour in ssh", "highlight")]
+           ("c", "Colour in ssh", "highlight")]
 
 
 def login_rows(held):
@@ -549,10 +549,13 @@ class App(object):
         elif command == "ping":
             self.ping(dev)
         elif is_console_server(self.cfg, dev):
-            if dev.login != "radius":
+            # `local` is allowed now: with no line the console window sshes to the server's
+            # OWN CLI, and then the device's login slot is what decides.  `manual` still
+            # cannot work - the console window asks for the login itself.
+            if dev.login == "manual":
                 self.message("%s is a terminal server - %s, the console window asks who logs in"
                              % (dev.name, "leave out the %s@" % dev.user if dev.origin == "typed"
-                                else "set its login to radius (^N)"), error=True, seconds=10)
+                                else "set its login to radius or local (^N)"), error=True, seconds=10)
             else:
                 self.actions.console(dev)
         else:

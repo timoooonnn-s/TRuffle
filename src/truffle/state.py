@@ -18,6 +18,7 @@ import os
 import re
 import time
 
+from . import private_dir
 from .results import CHECKED_STATES, KINDS, Results
 from .inventory import DEVICE_LOGINS, clean, typed_target
 
@@ -59,7 +60,7 @@ class UserState(object):
         (NFS without a lock manager) it goes ahead unlocked instead of failing."""
         fd = None
         try:
-            os.makedirs(self.dir, mode=0o700, exist_ok=True)
+            private_dir(self.dir)
             fd = os.open(self._path(".lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
         except OSError:
@@ -84,7 +85,7 @@ class UserState(object):
         path = self._path(name)
         tmp = "%s.%d.tmp" % (path, os.getpid())
         try:
-            os.makedirs(self.dir, mode=0o700, exist_ok=True)
+            private_dir(self.dir)
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write("".join(line + "\n" for line in lines))

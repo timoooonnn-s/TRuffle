@@ -28,7 +28,7 @@ import configparser
 import os
 import re
 
-from . import THEME_DIR as _THEME_DIR
+from . import THEME_DIR as _THEME_DIR, private_dir
 from .colour import DEFAULT, basic, mix, readable, shade
 
 # A theme names these, and nothing else is required.  (fg, bg, flags); bg DEFAULT = the
@@ -272,7 +272,7 @@ def save_theme(state_dir, key):
     """Remember it.  Returns an error text or None."""
     path = os.path.join(state_dir, STATE_FILE)
     try:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        private_dir(state_dir)
         tmp = "%s.%d.tmp" % (path, os.getpid())
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(key + "\n")

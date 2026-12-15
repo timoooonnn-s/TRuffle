@@ -115,18 +115,31 @@ class Actions(object):
             return set()
         lines, mode, server_mode = choice
         server = servers[0].name if len(servers) == 1 else "the terminal servers"
+        # A server whose line field was left empty means its OWN command line, which is a
+        # plain ssh like any other device: no :port in the username, no second login
+        # behind a serial line.  Keeping it a plain ssh is the point - nothing in the
+        # password handover has to know about it.
+        pairs = list(zip(servers, lines))
+        cli_only = [s for s, ls in pairs if not ls]
+        with_lines = [(s, ls) for s, ls in pairs if ls]
         # In the order they happen: the terminal server, then the device.  Your own login
-        # only where something takes it - a lab with local accounts never asks for it.
-        needs_own = any(d.login == "radius" for d in devices) or server_mode == "radius" or mode == "radius"
-        if ((server_mode == "local" and self.ask_server_login(server) is None)
-                or (needs_own and self.ask_login(server=server) is None)
-                or (mode == "local" and self.ask_local_login(server) is None)):
+        # only where something takes it - a lab with local accounts never asks for it, and
+        # neither does reaching a server's own CLI with its local account.
+        needs_own = (any(d.login == "radius" for d in devices + cli_only)
+                     or (with_lines and (server_mode == "radius" or mode == "radius")))
+        if ((with_lines and server_mode == "local" and self.ask_server_login(server) is None)
+                or (needs_own and self.ask_login(server=server if with_lines else None) is None)
+                or (with_lines and mode == "local" and self.ask_local_login(server) is None)):
             self.message("Console cancelled")
             return set()
-        targets = [PaneTarget(d) for d in devices] + [PaneTarget(s, n) for s, ls in zip(servers, lines) for n in ls]
+        targets = ([PaneTarget(d) for d in devices + cli_only]
+                   + [PaneTarget(s, n) for s, ls in with_lines for n in ls])
         if len(targets) > 1:
             return self.many(targets, mode, server_mode)
-        dev, line = servers[0], lines[0][0]
+        if cli_only:                     # one target, and it is a server's own CLI
+            self.ssh(cli_only[0])
+            return set([cli_only[0].key])
+        dev, line = with_lines[0][0], with_lines[0][1][0]
         self._connect(dev, "%s line %d" % (dev.name, line), lambda login: console_user(self.cfg, login.user, line),
                       console=lambda: ConsoleLogin(*self.switch_login(mode), mode=mode, server_mode=server_mode,
                                                    wait=self.cfg.console_login_wait, notes=self.screen.notes()),
@@ -172,7 +185,10 @@ class Actions(object):
                 return
             user = ssh_user(login)
             if not valid_user(user):
-                self.message("'%s' is not a valid username - check console_login in truffle.conf" % user,
+                # Not console_login, as this used to say: that option was retired and is
+                # a fixed {user}:{port} now, so the only part that can be wrong is the
+                # login name itself.
+                self.message("'%s' is not a usable ssh username - check the login name you entered" % user,
                              error=True, seconds=12)
                 return
             result = self._run(dev, label, user, login.password, console)

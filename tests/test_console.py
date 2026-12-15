@@ -76,11 +76,59 @@ class TestConsole(TempDir):
         for text, lines in (("12", [12]), ("3 7 12", [3, 7, 12]), ("3,7, 12", [3, 7, 12]),
                             ("3-5 12", [3, 4, 5, 12]), ("12 3 12", [12, 3]), (" 4-4 ", [4])):
             self.assertEqual(console.parse_console_lines(cfg, text), (lines, None), text)
-        for bad in ("", " ", "abc", "5-3", "0", "3 x", "1-200", "-4", "3--5"):
+        for bad in ("abc", "5-3", "0", "3 x", "1-200", "-4", "3--5"):
             lines, why = console.parse_console_lines(cfg, bad)
             self.assertIsNone(lines, bad)
             self.assertTrue(why, bad)
         self.assertEqual(console.lines_text([3, 7, 12]), "3 7 12")
+
+    def test_a_terminal_server_is_found_by_name_or_by_a_column(self):
+        """A naming convention is not something every site has.  A site whose list already
+        says `type` in a column of its own should not have to encode that twice."""
+        def dev(name, values):
+            rows = [dict(values, Name=name, IP="192.0.2.1")]
+            headers = list(rows[0])
+            cfg = config.load_config(args())
+            return inventory.build_devices(headers, rows, cfg)[0][0]
+
+        def cfg_with(*patterns):
+            cfg = config.load_config(args())
+            cfg.console_hosts = [p.lower() for p in patterns]
+            return cfg
+
+        ts, core = dev("ab-12-ts1-01", {"Type": "console"}), dev("ber-core-01", {"Type": "core"})
+        by_name = cfg_with("*-*-ts?-*")
+        self.assertTrue(console.is_console_server(by_name, ts))
+        self.assertFalse(console.is_console_server(by_name, core))
+
+        by_column = cfg_with("type=console")
+        self.assertTrue(console.is_console_server(by_column, dev("ber-core-01", {"Type": "console"})))
+        self.assertFalse(console.is_console_server(by_column, core))
+        # the header's capitalisation is the site's business, not the pattern's
+        self.assertTrue(console.is_console_server(by_column, dev("x", {"TYPE": "CONSOLE"})))
+        self.assertTrue(console.is_console_server(cfg_with("type=ts*"), dev("x", {"type": "ts-lab"})))
+
+        both = cfg_with("*-*-ts?-*", "type=ts")
+        self.assertTrue(console.is_console_server(both, dev("ab-12-ts1-01", {"Type": "core"})))
+        self.assertTrue(console.is_console_server(both, dev("ber-core-01", {"Type": "ts"})))
+
+    def test_a_typed_address_is_judged_by_name_only(self):
+        # There are no columns to look at, so a column pattern must not match everything.
+        cfg = config.load_config(args())
+        cfg.console_hosts = ["type=console"]
+        self.assertFalse(console.is_console_name(cfg, "ab-12-ts1-01"))
+        cfg.console_hosts = ["*-*-ts?-*", "type=console"]
+        self.assertTrue(console.is_console_name(cfg, "ab-12-ts1-01"))
+        self.assertFalse(console.is_console_name(cfg, "ber-core-01"))
+
+    def test_no_line_means_the_terminal_server_itself(self):
+        """A terminal server is a switch too: it has a CLI and its ports need configuring.
+        An empty field is how you say "no line, the server itself", and the caller treats
+        [] as the plain ssh it is - no :port in the username, no login behind a line."""
+        cfg = config.load_config(args())
+        for text in ("", " ", "\t"):
+            self.assertEqual(console.parse_console_lines(cfg, text), ([], None), repr(text))
+        self.assertEqual(console.lines_text([]), "")
 
 
 class TestConsoleLogin(unittest.TestCase):

@@ -7,6 +7,7 @@ import shlex
 import stat
 import time
 
+from . import private_dir
 from .inventory import days_text
 from .session import EscapeStripper
 
@@ -18,8 +19,9 @@ LIVE_LOG_SECONDS = 3600      # the size cleanup never deletes a log written to t
 
 
 def session_log_path(cfg, name, host):
-    """Where a new session log goes; creates the 0700 log folder.  Raises OSError."""
-    os.makedirs(cfg.log_dir, mode=0o700, exist_ok=True)
+    """Where a new session log goes; creates the 0700 log folder - and its parents, or the
+    log NAMES (every device, and when) would be readable by anyone.  Raises OSError."""
+    private_dir(cfg.log_dir)
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name or host)[:60]
     return os.path.join(cfg.log_dir, "%s_%s.log" % (time.strftime("%Y%m%d-%H%M%S"), safe))
 
@@ -95,7 +97,7 @@ def write_debug_report(cfg, name, host, argv, password, result):
     ] + ["  | " + line for line in result.pre_login.strip("\n").split("\n")[-40:]] + [""]
     path = cfg.debug_log
     try:
-        os.makedirs(cfg.state_dir, mode=0o700, exist_ok=True)
+        private_dir(cfg.state_dir)
         rotate_debug_log(path)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:

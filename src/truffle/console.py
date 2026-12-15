@@ -22,13 +22,47 @@ MODE_TEXT = {"radius": "your RADIUS login, TRuffle types it",
 
 
 def is_console_server(cfg, dev):
-    """A terminal server is recognised by its NAME (console_hosts, e.g. *-*-ts?-*)."""
-    return is_console_name(cfg, dev.name)
+    """Is this device a terminal server?  console_hosts says how they are recognised:
+
+        console_hosts = *-*-ts?-*          by NAME, with the search's own * and ?
+        console_hosts = type=console       by a COLUMN of the device list
+        console_hosts = *-*-ts?-*, type=ts    either
+
+    The column form is why this exists.  A naming convention is not something every site
+    has, and a site whose list already says `type` in a column of its own had to encode
+    that fact a second time in a glob - or rename its devices.  One option still answers
+    the question, so there is no second place to look when the answer is wrong."""
+    for column, pattern in console_patterns(cfg):
+        if column is None:
+            if glob_match((dev.name or "").lower(), pattern):
+                return True
+        elif glob_match(column_value(dev, column), pattern):
+            return True
+    return False
+
+
+def column_value(dev, column):
+    """One column of a device's row, lower-cased, found whatever case the CSV header
+    used - `Type`, `TYPE` and `type` all answer to `type=`."""
+    for header, value in dev.values.items():
+        if header.lower() == column:
+            return str(value or "").lower()
+    return ""
+
+
+def console_patterns(cfg):
+    """console_hosts as (column or None, pattern).  Lower-cased at load, so a header is
+    matched however it is capitalised in the CSV."""
+    for entry in cfg.console_hosts:
+        column, sep, pattern = entry.partition("=")
+        yield (column, pattern) if sep and column and pattern else (None, entry)
 
 
 def is_console_name(cfg, name):
+    """By NAME alone - for an address you typed, which has no columns to look at."""
     name = (name or "").lower()
-    return bool(name) and any(glob_match(name, pattern) for pattern in cfg.console_hosts)
+    return bool(name) and any(glob_match(name, pattern)
+                              for column, pattern in console_patterns(cfg) if column is None)
 
 
 def parse_console_line(cfg, text):
@@ -41,7 +75,14 @@ def parse_console_line(cfg, text):
 
 def parse_console_lines(cfg, text):
     """'3 7 12', '3,7,12' or '3-5 12' -> ([3, 7, 12], None) in the order typed, each once;
-    or (None, why).  Several lines open one tmux pane each (D51)."""
+    or (None, why).  Several lines open one tmux pane each (D51).
+
+    NOTHING typed means the terminal server's OWN command line, and comes back as [].  A
+    terminal server is a switch too - it has a CLI, it needs its ports configured, and
+    until now the only way to reach it was to leave TRuffle and type ssh by hand, because
+    a console-named device always went to the line dialog.  An empty field is the natural
+    way to say "no line, the server itself": the caller gets [] and treats it as the plain
+    ssh it is, with no second login behind a serial line."""
     lines = []
     for token in re.split(r"[\s,;]+", text.strip()):
         if not token:
@@ -54,9 +95,7 @@ def parse_console_lines(cfg, text):
         if b - a >= 100:
             return None, "'%s' is far too many lines" % token
         lines += [n for n in range(a, b + 1) if n not in lines]
-    if not lines:
-        return None, "Please enter the line number, e.g. 12 - several: 3 7 12"
-    return lines, None
+    return lines, None              # [] = the terminal server's own CLI
 
 
 def lines_text(lines):
