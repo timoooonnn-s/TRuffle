@@ -38,7 +38,8 @@ ROLES = ("brand", "accent", "text", "dim", "line", "select",
          "mark", "match", "ok", "bad", "warn", "panel", "field")
 # The roles that carry a background: a theme must give both numbers for these.
 BACKED = ("select", "panel", "field")
-FLAG_LETTERS = "bdur"                   # bold, dim, underline, reverse
+FLAG_LETTERS = "bdur"
+BANNER_ROWS = 5             # lines of the ASCII art in ui/palette.py - see the gradient below                   # bold, dim, underline, reverse
 SYMBOLS = ("rule", "marker", "prompt")  # the three a theme may change
 NAME_RE = re.compile(r"^[a-z0-9_-]+$")
 
@@ -77,8 +78,12 @@ class ThemeError(Exception):
 
 
 def parse_colour(text, want_bg=False):
-    """'111', '231 25', '231 25 b' -> (fg, bg, flags).  '-' is the terminal's own colour."""
-    parts = text.split()
+    """'111', '231 25', '231 25 b' -> (fg, bg, flags).  '-' is the terminal's own colour.
+
+    Anything from a `#` on is a comment.  A colour is numbers, '-' and flag letters, so a
+    `#` can never be part of one - and a theme file is meant to be edited by hand, where
+    saying what a line is for next to the line itself is the natural thing to do."""
+    parts = text.partition("#")[0].split()
     if not 1 <= len(parts) <= 3:
         raise ThemeError("expected  <fg> [bg] [flags]")
     flags = parts[2] if len(parts) == 3 else ""
@@ -174,8 +179,13 @@ def derive(roles):
         "down_sel": on(bad, sel_bg),
         "wait_sel": on(warn, sel_bg),
         "age_sel": fg_on(mix(select[0], sel_bg, 0.35), sel_bg),
-        # the cursor: a block in the brand colour
-        "cursor": fg_on(panel_bg if panel_bg != DEFAULT else 231, brand[0]),
+        # The cursor: a block in the brand colour - unless the theme left `brand` as the
+        # terminal's own colour, which is a legal thing to write.  There is then no
+        # background to put a block ON, and the cursor came out as a plain space: invisible,
+        # in every field of every window.  Reverse video is what a terminal has for exactly
+        # this, and it needs no colour at all.
+        "cursor": (fg_on(panel_bg if panel_bg != DEFAULT else 231, brand[0])
+                   if brand[0] != DEFAULT else (DEFAULT, DEFAULT, "r")),
         # dialog windows
         "backdrop": dim,
         "win": panel,
@@ -199,9 +209,13 @@ def derive(roles):
         # text in every field you were not typing in disappeared.
         "field_idle": fg_on(field[0], mix(field[1], panel_bg, 0.45), field[2]),
     }
-    # the banner: a gradient from the rule colour up to the brand colour
-    for i in range(5):
-        palette["banner%d" % (i + 1)] = (mix(line[0], brand[0], i / 4.0), DEFAULT, "b")
+    # The banner: a gradient from the rule colour up to the brand colour, one step per line
+    # of the ASCII art in ui/palette.py.  That file cannot be imported from here (it is a
+    # curses module and this one sits below ui/), so the length lives in both places;
+    # test_ui asserts a `banner<n>` exists for every line of BANNER, which is what keeps
+    # them in step if the art is ever redrawn.
+    for i in range(BANNER_ROWS):
+        palette["banner%d" % (i + 1)] = (mix(line[0], brand[0], i / (BANNER_ROWS - 1.0)), DEFAULT, "b")
     # what ssh output is coloured with (highlight.py) - the same roles, no extra section
     highlight = {"text": text, "up": ok, "down": bad, "warn": warn,
                  "iface": with_flags(brand, ""), "ip": accent,

@@ -139,9 +139,24 @@ class TestLineBoundaries(unittest.TestCase):
 
 class TestSwitchedOff(unittest.TestCase):
 
-    def test_off_means_no_highlighter_at_all(self):
-        self.assertIsNone(highlight.highlighter(builtin(), False))
-        self.assertIsNotNone(highlight.highlighter(builtin(), True))
+    def test_who_colours_the_stream(self):
+        """Exactly one of them, or neither - never both.  Two colourisers on one stream
+        write their escapes over each other."""
+        from truffle.config import external_colouring, own_colouring
+
+        class Cfg(object):
+            def __init__(self, on, command):
+                self.live = type("L", (), {"highlight": on})()
+                self.highlight_command = command
+
+        ours = Cfg(True, [])
+        theirs = Cfg(True, ["ct"])
+        off = Cfg(False, [])
+        off_but_set = Cfg(False, ["ct"])
+        self.assertEqual((own_colouring(ours), external_colouring(ours)), (True, False))
+        self.assertEqual((own_colouring(theirs), external_colouring(theirs)), (False, True))
+        self.assertEqual((own_colouring(off), external_colouring(off)), (False, False))
+        self.assertEqual((own_colouring(off_but_set), external_colouring(off_but_set)), (False, False))
 
     def test_the_colours_come_from_the_theme(self):
         got = Highlighter(builtin().highlight)

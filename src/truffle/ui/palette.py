@@ -60,7 +60,10 @@ class Palette(object):
         self._colours()
 
     def _colours(self):
-        palette, mono = theme_palette(self.theme, self._depth()), self.theme.mono()
+        # Set, not returned as a side effect of asking: _depth used to assign self.colors
+        # on its way past, while being called inline as an argument to theme_palette.
+        self.colors = self._depth()
+        palette, mono = theme_palette(self.theme, self.colors), self.theme.mono()
         for name, spec in palette.items():
             setattr(self, name, attributes(mono.get(name, "")))
         if not self.colors:
@@ -77,14 +80,16 @@ class Palette(object):
                 pass                      # more pairs than this terminal has: attributes only
 
     def _depth(self):
-        """How many colours we may use: 256, 8, or 0."""
-        self.colors = 0
+        """How many colours this terminal lets us use: 256, 8, or none.
+
+        PuTTY's default `TERM=xterm` answers 8 however many the window can really draw -
+        curses goes by terminfo.  `TERM=xterm-256color` is what gets the full theme."""
         try:
             if curses.has_colors() and curses.COLORS >= 8:
-                self.colors = 256 if curses.COLORS >= 256 and curses.COLOR_PAIRS > 64 else 8
+                return 256 if curses.COLORS >= 256 and curses.COLOR_PAIRS > 64 else 8
         except curses.error:
             pass
-        return self.colors
+        return 0
 
     def status(self, state, selected=False, stale=False):
         """The attribute of a status word."""

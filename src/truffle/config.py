@@ -174,6 +174,19 @@ def default_user():
         return ""
 
 
+def own_colouring(cfg):
+    """Do WE colour what ssh shows?  Only when it is switched on and nothing else is doing
+    the job: a `highlight_command` wraps ssh and colours the same stream, and two
+    colourisers on one stream fight.  The rule was written out twice in connect.py, once
+    in each direction."""
+    return bool(cfg.live.highlight and not cfg.highlight_command)
+
+
+def external_colouring(cfg):
+    """... or does a `highlight_command` do it instead?"""
+    return bool(cfg.live.highlight and cfg.highlight_command)
+
+
 def highlight_problem(cfg):
     """None when the colouring can run, else what to tell the user.  Our own always can;
     a highlight_command has to be on PATH, and a site that set one and never installed it

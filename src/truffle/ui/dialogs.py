@@ -119,7 +119,7 @@ def save_dialog(screen, address, name, login, user, saved=False, error=None, is_
     (name, login, user or None), "forget", or None on ESC."""
     li = DEVICE_LOGINS.index(login) if login in DEVICE_LOGINS else 0
     entry = {"name": name, "user": user or ""}
-    field = 1                                  # the Name row
+    field = None                               # set to the Name row once the rows exist
     form = Form(screen, "Device" if saved else "Save device", "your own list")
     while True:
         console = is_console(clean(entry["name"]))
@@ -131,8 +131,11 @@ def save_dialog(screen, address, name, login, user, saved=False, error=None, is_
         user_row = Entry("User", entry["user"]) if manual else None
         rows = [Shown("Address", address), name_row, login_row]
         rows += ([user_row] if user_row else []) + [Err(error), Gap(), Note(SAVE_NOTE)]
-        if not rows[field].focus:              # the row it was on is not there this frame
-            field = 1
+        # rows.index, not a literal 1: the index of the Name row is a fact about the list
+        # built three lines up, and a row added above it would have moved the focus to the
+        # wrong place without a word.
+        if field is None or not rows[field].focus:    # its row is not there this frame
+            field = rows.index(name_row)
         keys = [("Enter", "save")] + ([] if console else [("Tab", "next"), (screen.sym["lr"], "login")])
         keys += ([("^D", "forget")] if saved else []) + [("ESC", "cancel")]
         form.draw(rows, field, keys)
@@ -204,9 +207,11 @@ def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, serve
                 for i, (name, _) in enumerate(servers)]
         # The two logins, in the order they happen (D47); the terminal server's is a choice
         # since D54 - lab terminal servers have a local account instead of RADIUS.
-        rows += [Gap(),
-                 Pick("Terminal server", server_mode, value_x=WIDE_VALUE_X,
-                      hint=server_login_text(server_mode, who, screen.sym["sep"])),
+        # A blank between them, not just under the pair: each is a choice with its own
+        # sentence, and run together the four lines read as one block of four.
+        server_pick = Pick("Terminal server", server_mode, value_x=WIDE_VALUE_X,
+                           hint=server_login_text(server_mode, who, screen.sym["sep"]))
+        rows += [Gap(), server_pick, Gap(),
                  Pick("Device login", mode, value_x=WIDE_VALUE_X,
                       hint=device_login_text(mode, user, local_user)),
                  Gap(), info]
@@ -217,7 +222,10 @@ def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, serve
             return None
         if key in ("LEFT", "RIGHT"):
             step = -1 if key == "LEFT" else 1
-            if rows[field].label == "Terminal server":
+            # The row itself, not its label: comparing the text meant the heading was
+            # written twice and a reworded one would have changed which choice the arrow
+            # keys moved, silently.
+            if rows[field] is server_pick:
                 si = (si + step) % len(SERVER_MODES)
             else:
                 mi = (mi + step) % len(CONSOLE_MODES)
@@ -356,13 +364,12 @@ def group_dialog(screen, devices, name="", existing=(), error=None):
     in pane order; existing: the groups you have.  Returns the name, or None on ESC."""
     form = Form(screen, "Save group", "%d devices, in this pane order" % len(devices))
     while True:
-        rows = [Note(", ".join(devices)), Gap(),
-                Entry("Name", name, prefix="@"),
-                Err(error), Gap()]
+        name_row = Entry("Name", name, prefix="@")
+        rows = [Note(", ".join(devices)), Gap(), name_row, Err(error), Gap()]
         if existing:
             rows.append(Note("Yours: " + ", ".join(existing)))
         rows.append(Note(GROUP_NOTE))
-        form.draw(rows, 2, (("Enter", "save"), ("ESC", "cancel")))
+        form.draw(rows, rows.index(name_row), (("Enter", "save"), ("ESC", "cancel")))
         key = screen.read_key(-1)
         if key == "ESC":
             return None

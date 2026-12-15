@@ -98,7 +98,7 @@
 # Colour theme: the name of a file in themes/ (themes/<name>.conf), without the .conf.
 # This is the SITE's default; Ctrl-G picks one with the arrow keys and remembers your own
 # choice per user, which beats this setting.  themes/README.md is about writing one.
-#   truffle fjord amber moss graphite paper
+#   truffle moss orchid paper
 #theme = truffle
 
 
@@ -107,7 +107,8 @@
 #highlight = yes
 
 # Leave empty to use our own colouring.  Set it to colour ssh output with something the
-# site already has instead - it is run with the ssh command after it:
+# site already has instead - it is run with the ssh command after it, and setting it
+# switches our own colouring off, so the two can never colour the same stream at once:
 #   highlight_command = ct            (ChromaTerm)
 #   highlight_command = "ct --config /etc/chromaterm.yml"
 #highlight_command =

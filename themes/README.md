@@ -37,17 +37,17 @@ on every screen, so you set green once.
 
 ```ini
 [theme]
-name = Amber CRT              ; shown in Ctrl-G
-order = 3                     ; where it sits in the list
-about = one colour, retro     ; the line under the name
-rule = ═                      ; the horizontal rule
-marker = >                    ; the selected-row marker
-prompt = >                    ; the search prompt
+name = Orchid                 ; shown in Ctrl-G
+order = 2                     ; where it sits in the list
+about = violet and plum       ; the line under the name
+rule = ─                      ; the horizontal rule
+marker = ▌                      ; the selected-row marker
+prompt = ›                      ; the search prompt
 
 [colours]                     ; [colors] works too
-brand  = 221 - b              ; <fg> [bg] [flags]
-text   = 214 -
-select = 232 214 b
+brand  = 141 - b              # <fg> [bg] [flags]; anything after a # is a comment
+text   = -   -                # - is the terminal's own colour
+select = 231 55  b
 ```
 
 - Colours are **xterm-256 numbers**, 0–255, or `-` for the terminal's own colour.
@@ -68,18 +68,24 @@ win_frame = 231 60
 ```
 
 You should not often need to. If you do, the derivation is probably wrong for everyone —
-say so rather than overriding it in six themes.
+say so rather than overriding it in every theme.
 
 ## Checking it
 
 ```bash
-python3 -m unittest discover -s tests -p test_theme.py
+python3 tests/run.py fast test_theme
 ```
 
 That checks every theme in this folder: that it loads, that nothing in it is ignored
-silently, and that **every colour the program will draw stays readable on the background
-it ends up on** — at least a 3:1 contrast ratio. A theme that fails is a theme someone
-cannot read, so it fails the build rather than shipping.
+silently, that **every colour the program will draw stays readable on the background it
+ends up on** — at least a 3:1 contrast ratio — and that no two roles were given the same
+colour. A theme that fails is a theme someone cannot read, so it fails the build rather
+than shipping.
+
+The same-colour check is there because five of the six themes that first shipped failed
+it. A role that duplicates another is a thing the theme can no longer say: `moss` drew a
+selected row exactly like a dialog window, and `graphite` gave the brand, a marked device
+and an error the same magenta, so a failure looked like the title.
 
 If a role you chose is itself hard to read, that check will not save you: TRuffle does not
 override a colour you picked on purpose. It only makes sure the forty it worked out from

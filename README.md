@@ -946,19 +946,23 @@ A second TRuffle window of yours that logs at the same time shows up in the list
 
 ## Colours and symbols
 
-- **Colours:** six themes ship in `themes/`. `Ctrl-G`, then `←` `→`, changes the theme while you
-  watch; what you pick is remembered for you, and `theme = fjord` in `truffle.conf` sets the site's
-  default. 256 colours in Tabby or with `TERM=xterm-256color`, 8 colours in PuTTY's default
-  `TERM=xterm`, and bold/reverse on terminals without colour — all three worked out from the theme.
+- **Colours:** four themes ship in `themes/`. `Ctrl-G`, then `←` `→`, changes the theme while you
+  watch; what you pick is remembered for you, and `theme = moss` in `truffle.conf` sets the site's
+  default.
 
   | | |
   |---|---|
   | `truffle` | navy and sky — the original ([STYLE.md](STYLE.md)) |
-  | `fjord` | cool, calm, Nord-like frost |
-  | `amber` | one colour, retro, very calm |
-  | `moss` | green accents, no heavy bars |
-  | `graphite` | almost monochrome, one magenta accent |
+  | `moss` | green accents, quiet rules |
+  | `orchid` | violet and plum, deep and calm |
   | `paper` | for light terminal backgrounds |
+
+  **In PuTTY you get eight of them.** TRuffle asks the terminal how many colours it has, and the
+  answer comes from `TERM` — PuTTY sends `xterm`, whose terminfo says 8, whatever the PuTTY window
+  can actually draw. Set **Connection → Data → Terminal-type string** to `xterm-256color` for the
+  theme as it is meant to look. TRuffle works out all three versions from the same thirteen roles —
+  256 colours, 8 colours with greys becoming bold or underline, and bold/reverse alone on a terminal
+  with no colour at all — so nothing is missing either way, it is just plainer.
 
 - **Writing a theme** is thirteen lines — what a colour is *for*, not where it is drawn:
 

@@ -24,9 +24,17 @@ from .draw import fit, put
 LABEL_X = 3                 # the label, from the window's left edge
 VALUE_X = 14                # the field or value
 WIDE_VALUE_X = 21           # ... when a row's label is long (the console window's)
-# The lines a window spends on itself: the top frame (which carries the title), one blank
-# line above the key row, the key row, and the bottom frame.
-CHROME = 4
+# The lines a window spends on itself: the top frame (which carries the title), a blank
+# line under it, one blank line above the key row, the key row, a blank line under that,
+# and the bottom frame.
+#
+# The two outer blanks are padding, and they are why this is 6 and not 4.  Without them a
+# window's first field sat directly against the title bar and its key row directly against
+# the bottom frame, which is what made every dialog feel cramped however much room the
+# screen had (user, 2026-12-15).  They cost two rows and are the first thing a short
+# screen gives up - `heights` drops them before it starts cutting sentences.
+CHROME = 6
+PAD = 2                     # of CHROME: the top blank and the bottom blank
 
 
 def wrapped(text, width):
@@ -210,7 +218,11 @@ class Form(object):
         a window you cannot finish is worse than one you cannot fully read."""
         width, screen_h = self.width(), self.screen.scr.getmaxyx()[0]
         keep = [row.height(width) for row in rows]
-        over = CHROME + sum(keep) - screen_h
+        # Padding goes before sentences do: two blank rows are worth less than two lines of
+        # a sentence explaining what the window is asking for.
+        self.pad = PAD if CHROME + sum(keep) <= screen_h else 0
+        chrome = CHROME - PAD + self.pad
+        over = chrome + sum(keep) - screen_h
         for i in range(len(rows) - 1, -1, -1):
             if over <= 0:
                 break
@@ -225,7 +237,7 @@ class Form(object):
         # that do not fit are simply not drawn - never the frame and never the key row,
         # which is the only thing that says how to finish or escape the window.  Without
         # this the login window on a 12-line terminal drew its keys past the bottom edge.
-        return max(3, min(CHROME + sum(keep), screen_h)), keep
+        return max(CHROME - PAD, min(chrome + sum(keep), screen_h)), keep
 
     def draw(self, rows, field, keys):
         """One frame.  Returns the window's (y0, x0), for anything a dialog draws itself."""
@@ -233,8 +245,11 @@ class Form(object):
         width = self.width()
         height, keep = self.heights(rows)
         y0, x0 = screen.draw_window(self.title, self.subtitle, height, width)
-        y = y0 + 1
-        last = y0 + height - 3               # the last line a row may use: keys sit below it
+        top = self.pad // 2                  # 1 blank under the title bar, 0 on a short screen
+        y = y0 + 1 + top
+        # The last line a row may use.  Below it: a blank, the key row, the bottom padding
+        # and the frame.
+        last = y0 + height - 3 - (self.pad - top)
         for i, (row, room) in enumerate(zip(rows, keep)):
             if y > last:
                 break                        # out of room; the key row below is still drawn
@@ -243,6 +258,6 @@ class Form(object):
             # login window came to draw its two fields and none of its sentences.
             row.draw(screen, y, x0, width, field == i, min(room, last - y + 1))
             y += room
-        screen.draw_keys(y0 + height - 2, x0 + LABEL_X, keys, right=x0 + width - 2)
+        screen.draw_keys(y0 + height - 2 - (self.pad - top), x0 + LABEL_X, keys, right=x0 + width - 2)
         screen.scr.refresh()
         return y0, x0

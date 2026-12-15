@@ -6,6 +6,7 @@ wrong are: a derived colour that cannot be read on the background it landed on, 
 file that is silently half-ignored, and a broken file taking the program down with it.
 """
 
+import configparser
 import os
 import tempfile
 import unittest
@@ -165,8 +166,8 @@ class TestThemeFile(unittest.TestCase):
         folder = tempfile.mkdtemp()
         state = os.path.join(folder, "state")
         self.assertEqual(theme.saved_theme(state), "")              # nothing yet
-        self.assertIsNone(theme.save_theme(state, "fjord"))
-        self.assertEqual(theme.saved_theme(state), "fjord")
+        self.assertIsNone(theme.save_theme(state, "orchid"))
+        self.assertEqual(theme.saved_theme(state), "orchid")
         self.assertEqual(os.stat(state).st_mode & 0o777, 0o700)
 
     def test_a_remembered_name_that_is_not_a_name_is_ignored(self):
@@ -190,6 +191,16 @@ class TestDerived(unittest.TestCase):
         self.assertGreater(len(keys), 1, "no themes found in %s" % REPO_THEMES)
         return [(key,) + theme.load_theme(key) for key in keys]
 
+    def roles(self, key):
+        """The thirteen as the file writes them - the derived palette cannot show a
+        collision, because deriving spreads one role over many names."""
+        if key == theme.BUILTIN["key"]:
+            return dict(theme.BUILTIN["colours"])
+        parser = configparser.ConfigParser()
+        parser.read(theme.theme_path(key), encoding="utf-8")
+        return {name: theme.parse_colour(spec, want_bg=name in theme.BACKED)
+                for name, spec in theme.section(parser, "colours", "colors").items()}
+
     def test_every_shipped_theme_loads_with_nothing_ignored(self):
         for key, _, problem in self.themes():
             self.assertIsNone(problem, "themes/%s.conf: %s" % (key, problem))
@@ -208,6 +219,34 @@ class TestDerived(unittest.TestCase):
                     continue
                 self.assertGreaterEqual(ratio, 3.0, "themes/%s.conf: %s is %.1f:1 (%d on %d)"
                                         % (key, name, ratio, fg, bg))
+
+    ROLE_PAIRS = [("ok", "bad"), ("ok", "warn"), ("bad", "warn"),
+                  ("mark", "ok"), ("mark", "bad"), ("mark", "warn"),
+                  ("select", "panel"), ("brand", "bad"), ("dim", "line"),
+                  ("match", "accent"), ("field", "panel")]
+
+    def test_no_shipped_theme_gives_two_roles_the_same_colour(self):
+        """Two roles with one colour is a theme that cannot say something it is meant to.
+        Every one of these was real, and every one got shipped:
+
+            moss      `select` and `panel` identical - a selected row was drawn exactly
+                      like a dialog window
+            graphite  `brand`, `mark` and `bad` all 170 - an error looked like the title
+            fjord     `mark` and `ok`; amber the same, plus `dim` = `line` and
+                      `match` = `accent`
+            paper     `mark` and `ok`
+
+        The pairs below are the ones that have to differ: the semantic three from each
+        other, the mark from all three (it is a status glyph too), a selected row from a
+        panel, an error from the brand, a quiet rule from secondary text, and the field
+        you type in from the window behind it."""
+        for key in theme.theme_keys():
+            roles = self.roles(key)
+            for a, b in self.ROLE_PAIRS:
+                if a in roles and b in roles:
+                    self.assertNotEqual(roles[a][:2], roles[b][:2],
+                                        "themes/%s.conf: %s and %s are both %s"
+                                        % (key, a, b, roles[a][:2]))
 
     def test_a_dialog_title_never_collapses_into_the_body_text(self):
         # Deriving the title by brightening the panel's own text failed on any theme whose
@@ -251,6 +290,29 @@ class TestDerived(unittest.TestCase):
         self.assertEqual(got.tmux["border"], got.colours["line"])
         self.assertEqual(got.highlight["up"], got.colours["ok"])
         self.assertEqual(got.highlight["ip"], got.colours["accent"])
+
+    def test_every_pattern_the_highlighter_colours_has_a_colour(self):
+        """Highlighter asks the theme for one colour per pattern by name, and the theme
+        builds that list by hand - nothing makes the two agree.  Adding a pattern without
+        adding its colour is a KeyError raised when someone connects, which is the worst
+        possible moment to find out."""
+        from truffle.highlight import PATTERNS, Highlighter
+        for key in theme.theme_keys():
+            got, _ = theme.load_theme(key)
+            for name, _ in PATTERNS:
+                self.assertIn(name, got.highlight, "themes/%s.conf: no colour for '%s'" % (key, name))
+            self.assertIn("text", got.highlight)
+            Highlighter(got.highlight)              # and it builds
+
+    def test_a_cursor_is_visible_even_with_no_brand_colour(self):
+        """`brand = - -` is a legal theme: it says "use the terminal's own colour". The
+        cursor was then a block with nothing to be a block ON - a plain space, invisible, in
+        every field of every window."""
+        roles = dict(theme.BUILTIN["colours"])
+        roles["brand"] = (DEFAULT, DEFAULT, "b")
+        palette, _, _ = theme.derive(roles)
+        fg, bg, flags = palette["cursor"]
+        self.assertTrue(bg != DEFAULT or "r" in flags, "the cursor is invisible: %s" % (palette["cursor"],))
 
     def test_the_built_in_theme_is_always_offered(self):
         import truffle

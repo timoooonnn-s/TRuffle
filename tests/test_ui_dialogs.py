@@ -177,6 +177,27 @@ class TestFormLayout(unittest.TestCase):
         screen, scr = fake_screen(height, width)
         return form.Form(screen, "T", "s"), scr
 
+    def test_a_window_is_padded_top_and_bottom(self):
+        """Every dialog felt cramped however much room the screen had: the first field sat
+        against the title bar and the key row against the bottom frame (user, 2026-12-15)."""
+        f, scr = self.form()
+        rows = [form.Entry("Username", "timmy"), form.Entry("Password", "", mask=True)]
+        f.draw(rows, 0, (("Enter", "OK"), ("ESC", "cancel")))
+        drawn = [r.rstrip() for r in ("".join(c) for c in scr.cells) if r.strip()]
+        self.assertFalse(drawn[1].strip("| "), "no blank line under the title bar:\n%s" % "\n".join(drawn))
+        self.assertFalse(drawn[-2].strip("| "), "no blank line above the bottom frame:\n%s" % "\n".join(drawn))
+
+    def test_the_padding_goes_before_a_sentence_does(self):
+        """Two blank rows are worth less than two lines explaining what is being asked, so a
+        short screen drops the padding first and only then starts cutting sentences."""
+        rows = [form.Entry("A", ""), form.Note("x " * 40)]
+        roomy, _ = self.form(height=24)
+        tight, _ = self.form(height=7)
+        roomy.heights(rows)
+        tight.heights(rows)
+        self.assertEqual(roomy.pad, form.PAD)
+        self.assertEqual(tight.pad, 0)
+
     def test_a_window_grows_for_its_sentences(self):
         f, _ = self.form()
         short = f.heights([form.Entry("A", "")])[0]

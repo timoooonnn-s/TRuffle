@@ -141,6 +141,3 @@ class Highlighter(object):
         return MATCH.sub(lambda m: self.start[m.lastgroup] + m.group() + back, text)
 
 
-def highlighter(theme, on):
-    """A Highlighter for this theme, or None when the colouring is switched off."""
-    return Highlighter(theme.highlight) if on else None

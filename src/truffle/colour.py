@@ -36,6 +36,10 @@ def rgb(n):
 
 def saturated(colour):
     """Does this (r, g, b) have a hue worth keeping?"""
+    # 20, where `basic` asks the same question with 40.  They are different questions:
+    # here it is "does this have a hue worth preserving", so that nearest() does not let a
+    # darkened blue land on a grey; there it is "is there a hue strong enough to survive
+    # being mapped onto one of eight colours", which needs more of one to be worth it.
     return max(colour) - min(colour) >= 20
 
 
