@@ -2,7 +2,8 @@
 can pass straight to addstr (th.err, th.win_key).
 
 The colours themselves live in truffle/theme.py, which derives them from a theme file's
-thirteen roles.  This module only decides what the terminal in front of us can show:
+thirteen roles.  Two files called theme.py, one of them in ui/, was a daily guess at which
+was which; this one is named after the class it exists for.  This module only decides what the terminal in front of us can show:
 
     256 colours  the theme as it is
     8 colours    the nearest basic colour of each, greys becoming an attribute instead

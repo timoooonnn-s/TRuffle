@@ -313,7 +313,7 @@ class App(object):
             return False
         if command == "help":
             self.screen.show_text("help", lines=help_lines(self.screen.th, self.cfg,
-                                                           len(self.list.devices)))
+                                                           len(self.list.devices), self.list.picked))
             return True
         if command in ("ssh", "ping") and self.run_on_marks(command):
             return True

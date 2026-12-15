@@ -56,11 +56,8 @@ cp data.example.csv data.csv
 ```
 
 Then put your devices into `data.csv`: one line per device, at least `Name` and `IP`
-([format](#device-list-datacsv)). Check it, including a [data check](#data-check) for duplicates and typos:
-
-```bash
-python3 truffle --check
-```
+([format](#device-list-datacsv)). TRuffle [checks it](#data-check) every time it loads it and says so
+at startup if anything is wrong — duplicates, typos, shifted columns.
 
 ### 4. Start it
 
@@ -110,7 +107,6 @@ All keys: [Keys](#keys) or the **help** command inside TRuffle. If something loo
 - [Devices that are not in the list](#devices-that-are-not-in-the-list)
 - [Recent devices](#recent-devices)
 - [Saved check results](#saved-check-results)
-- [Export](#export)
 - [Data check](#data-check)
 - [Device list (`data.csv`)](#device-list-datacsv)
 - [Configuration](#configuration)
@@ -187,7 +183,6 @@ From top to bottom:
 | `ESC` | step by step: 1. clears the search, 2. cancels a running ping, 3. clears the marks. The footer says which step is next |
 | `Tab` / `Shift-Tab` | mark / unmark a device for [several at once](#several-devices-at-once-tmux) (`+`). Marks survive a new search; `is:marked` lists them |
 | `Ctrl-A` | mark **every device the search shows** - press it again to unmark them. Marks from other searches stay. An address you typed is not marked (`Ctrl-N` saves it first), like with `Tab` |
-| `Ctrl-E` | [export](#export) what the search shows, with the PING / SSH results, to a CSV in your home folder |
 | `Ctrl-P` | **what you saved**: your [groups](#groups) and [your own devices](#devices-that-are-not-in-the-list) in one window (`Enter` shows one, `Del` forgets it). With 2+ marked: save them as a group |
 | `Ctrl-N` | on an address you typed: [save it](#devices-that-are-not-in-the-list) to your own list, with its login (radius / local / manual). On one of yours (`*`): change its name and login, or `Ctrl-D` forgets it (asks first) |
 | `Ctrl-T` | back into the running [tmux session](#several-devices-at-once-tmux) |
@@ -314,7 +309,7 @@ is:marked            see the pile — then ssh opens them all (see below)
 
 **Sweep, then let the result drive the next search.** Search, `Ctrl-A`, **ping** - then `ping:down` is the
 follow-up list (`Ctrl-A`, ping again to re-check just those), and `ssh:failed` is the "I tried and it didn't
-work" list — **details** shows the reason for each, and `Ctrl-E` [exports](#export) the list for whoever has to act on it.
+work" list — **details** shows the reason for each.
 
 **`'` turns a word back into plain text** (`'10.1.2`), and **ESC steps back one layer at a time**: first the
 search, then a running ping, then the marks.
@@ -386,7 +381,7 @@ no longer in the list is named and left out; the others still open.
 
 - After `@` the cursor starts on a group, because that is what you asked for. After a plain word it stays on
   the first **device**, so `lab` + `Enter` still ssh's a switch - the groups it found are listed above it.
-- A group is not a device: `Tab`, `Ctrl-A`, `Ctrl-E` and `Ctrl-N` leave its row alone, and the counter in the
+- A group is not a device: `Tab`, `Ctrl-A` and `Ctrl-N` leave its row alone, and the counter in the
   top right says `2 groups · 0/6 devices`.
 - `@name` is also a **filter on devices** like any other term, which is what more than one word makes it:
   `@core-ber ping:down`, `-@core-ber`.
@@ -431,7 +426,7 @@ single login. Set `tmux = no` if you would rather type the password per pane.
 
 **Which panes will ask you for a password** is in the message TRuffle shows as the session starts, by name —
 with nine panes open, "some panes" is nothing you can act on. A pane TRuffle holds no password for (a device
-on a [manual login](#your-own-devices), or a login you gave a user name but no password) is listed as
+on a [manual login](#devices-that-are-not-in-the-list), or a login you gave a user name but no password) is listed as
 `asks for the password: lab-box`. A pane that *should* have been logged in and was not says
 `COULD NOT BE LOGGED IN` — that one is a fault, so [report it](#troubleshooting).
 
@@ -497,7 +492,8 @@ console_hosts = *-*-ts?-*, type=ts # either one
 ```
 
 The column form is there for lists that already say so in a column of their own — a naming
-convention is not something every site has. `truffle --check` prints how many it recognised.
+convention is not something every site has. The **details** page of a device says whether TRuffle
+sees it as a terminal server.
 
 Press **Enter** (ssh) on a terminal server and TRuffle asks:
 
@@ -571,7 +567,8 @@ while you're still logged in leaves the console logged in for the next person.
 - If the login on your terminal server misbehaves, `truffle --debug` records both logins'
   prompts (never a password) — see [Debug log](#debug-log).
 - The login scheme is fixed: `<user>:<7000 + line>`. (It was configurable until the config review of
-  2026-12-06; an old `console_login` / `console_port_base` line is ignored and `--check` names it.)
+  2026-12-06; an old `console_login` / `console_port_base` line is ignored, and the **help** page's
+  Setup block names it as a retired option.)
 
 ### Several consoles at once
 
@@ -709,48 +706,21 @@ They're saved as soon as you have them, and also when TRuffle is closed the hard
 window closed or the tmux session killed with a ping still on screen or still running: what had
 answered by then is kept. Devices that hadn't answered yet keep their previous result.
 
-## Export
-
-**`Ctrl-E`** writes what the search shows to a CSV in your home folder, `~/truffle-export-<date>-<time>.csv` -
-for example the dead hosts of a sweep, to hand to whoever cleans up the IPAM:
-
-```
-ping:down  →  Ctrl-E   →  ~/truffle-export-20261025-141233.csv
-```
-
-- **Every column** of your device list, also the ones not in the table, then `Ping`, `Ping checked`,
-  `SSH last try`, `SSH tried` and `SSH reason`.
-- In the **same delimiter** as your `data.csv`, UTF-8 with a BOM so Excel shows umlauts right.
-- **Readable only by you**, and never over an existing file (a second export in the same second gets `-2`).
-- A value starting with `=`, `+` or `@` gets a `'` in front, so Excel never runs it as a formula.
-- The log cleanup never touches it. When TRuffle exits it lists the exports with the log files.
-
 ## Data check
 
-`truffle --check` checks the device list and shows the CSV line of every problem:
+TRuffle checks the device list every time it loads one, and says so at startup when something
+is wrong, naming the CSV line of every problem:
 - rows with more or fewer fields than the header (often a `;` inside a comment, which shifts the columns)
 - names or IPs that appear more than once
 - missing IPs, unusable hosts, invalid IPv4 addresses (`10.0.0.300`), leading zeros (`010.0.0.5`, which ping reads as octal)
-- `ssh results`: whether this system lets TRuffle see that ssh started a session. The SSH column depends on it;
-  `NOT RELIABLE` means every login would be recorded as failed
-- `list written`: when the device list was last written, and how long ago - see
-  [how old the list is](#how-old-the-list-is)
 
-TRuffle also says so at startup when the list has warnings.
+The **help** page's Setup block names what TRuffle resolved: the device list and how many devices
+it holds, when it was last written (see [how old the list is](#how-old-the-list-is)), the config
+files it read, where state and logs go, which `ssh` actually runs, and the theme.
 
-An unknown or retired option in `truffle.conf` stops TRuffle at startup and names the option, so `--check` reports it too.
-
-**Exit codes**, so you can run it from cron or a pipeline:
-
-| Code | Meaning |
-|---|---|
-| `0` | everything fine |
-| `1` | warnings: the device list (duplicates, bad addresses, shifted columns), a missing `ssh_command` wrapper, or `ssh results` not reliable. An option `truffle.conf` sets that no longer exists is named, but is no warning |
-| `2` | cannot run: device list missing or unreadable, or `ssh` / `ping` not installed |
-
-```bash
-python3 truffle --check || echo "please fix the device list"
-```
+An unknown or retired option in `truffle.conf` stops TRuffle at startup and names the option.
+A config file it cannot read at all stops it with `truffle: config error: ...` before the screen
+ever opens.
 
 ## Device list (`data.csv`)
 
@@ -768,8 +738,7 @@ ber-core-01;192.0.2.1;ber;Core switch Berlin;5520;core;101;Ruffy;-
 
 ### How old the list is
 
-The **help** page's Setup block and `truffle --check` (`list written`) name the date the file was last
-written and how long ago that was. TRuffle does not warn about an old list any more (the top-bar
+The **help** page's Setup block names the date the file was last written and how long ago that was. TRuffle does not warn about an old list any more (the top-bar
 `list 43d old` and `data_max_age_days` were cut in the review of 2026-12-06).
 
 ### A list whose columns are named differently
@@ -796,17 +765,16 @@ Every other column is still there — searchable as `vlan_id:2301` and listed by
 can add more to the table later (`columns = PRIMARY_DN_CODE:Name, ADDRESS:IP, location, comment`)
 as soon as the export carries them.
 
-**Check it before you trust it.** `truffle --check` prints which column it uses for each job, every
-header it found, and the first device's resolved values — which is all you need to see what went wrong:
+**Check it before you trust it.** The **help** page's Setup block names which column became the device
+name and which became the ssh address:
 
 ```
-columns      : PRIMARY_DN_CODE (Name), ADDRESS (IP)
-device name  : PRIMARY_DN_CODE
-ssh target   : ADDRESS
-headers found: SUBNET, MASK, VLAN_ID, PRIMARY_DN_CODE, ..., ADDRESS
-first device : name 'cd-34-s56-r1.example.net'  ssh to '198.51.100.20'
-data check   : ok
+Name / IP columns   PRIMARY_DN_CODE  •  ADDRESS
 ```
+
+That is the line to read first with an export whose headers are nothing like `Name` and `IP` — the
+name is what marks, groups and history are keyed by, so a wrong guess matters. **details** on a device
+then shows every column it resolved.
 
 Without the labels it warns instead of guessing silently — using the first column as the name would
 give every device in a subnet the same identity, and the history and marks go by that name.
@@ -832,37 +800,42 @@ TRuffle reads these files in order, and later ones win:
 | `--debug` | write what happens around each ssh login to a [debug log](#debug-log) |
 | `--log` | turn on [session logging](#session-logging) |
 | `--ascii` | plain ASCII instead of lines and symbols ([why](#colours-and-symbols)) |
-| `--check` | check config, device list ([data check](#data-check)) and required tools, then exit |
 | `--version` | show the version |
 
-`--debug` writes to `debug.log` in the state directory; `truffle --check` prints that path.
+`--debug` writes to `debug.log` in the state directory; the **help** page's Setup block and `Ctrl-G`
+name that path, and TRuffle lists the files it wrote when it closes.
 
-### A wrapper in front of ssh (`ct`, chromaterm)
+### A wrapper in front of ssh
 
-`ssh_command` may be a program that runs ssh for you — the common one is
-[chromaterm](https://github.com/tunnelsup/chromaterm), which colours a session's output:
+`ssh_command` may be a program that runs ssh for you — a jump helper, or simply ssh at a full path:
 
 ```ini
-ssh_command = ct ssh          # same as: ssh_command = "ct ssh"
+ssh_command = /usr/local/bin/ssh
+ssh_command = "jump ssh"          # same as: ssh_command = jump ssh
 ```
 
 Both options are split into words like a shell would, and quotes around the whole value mean the same as
-none (that was not true before 2.2.1). A wrapper that runs ssh on a terminal of its own — chromaterm does —
-is recognised, so the password is still typed once and the SSH column still knows a session started.
+none (that was not true before 2.2.1). A wrapper that runs ssh on a terminal of its own is recognised, so
+the password is still typed once and the SSH column still knows a session started.
 
-**If the wrapper is not there, TRuffle connects without it.** chromaterm is installed with `pip`, so the
-way it breaks in practice is being absent from *this* host's PATH, or sitting in a venv that is gone. When
-the program cannot be run at all, TRuffle says so and connects with the plain `ssh` it uses by default —
-with `ct` that costs the colours and nothing else, and your `ssh_options` are kept either way:
+**Not the place for a colouriser.** TRuffle colours ssh output itself, in the theme's colours — see
+[colours and symbols](#colours-and-symbols). A colouriser here would colour the same stream a second time
+and the two fight. If you would rather have [chromaterm](https://github.com/tunnelsup/chromaterm) do it,
+set `highlight_command = ct`, which switches TRuffle's own colouring off for you. (Until 2.8 `ssh_command
+= ct ssh` was the documented way to get colours; it still runs, but set `highlight = no` beside it.)
+
+**If the wrapper is not there, TRuffle connects without it.** The way this breaks in practice is a program
+absent from *this* host's PATH, or sitting in a venv that is gone. When it cannot be run at all, TRuffle
+says so and connects with the plain `ssh` it uses by default, keeping your `ssh_options` either way:
 
 ```
-ct could not be run - connecting with plain ssh instead
+jump could not be run - connecting with plain ssh instead
 ```
 
 It does not ask (the `ssh_fallback` option went in the review of 2026-12-06: nine tmux panes meant
-answering it nine times). A login that went this way is recorded as such, so `details` and the
-[export](#export) show *"connected with plain ssh"* rather than looking like any other login, and
-`truffle --check` reports the missing wrapper as a warning instead of an error.
+answering it nine times). A login that went this way is recorded as such, so **details** shows
+*"connected with plain ssh"* rather than looking like any other login, and the **help** page's Setup
+block shows the wrapper as `NOT FOUND` next to `ssh`.
 
 **It is not a retry for a connection that failed.** A refused password is never tried a second time — that
 is how account lockouts happen, and TRuffle passes `NumberOfPasswordPrompts=1` precisely to avoid them.
@@ -961,13 +934,13 @@ A full path is far too long for TRuffle's footer, so:
 
 ```
 TRuffle closed - credentials forgotten.
-Files written while TRuffle was open (logs, exports):
+Log files written while TRuffle was open:
   /home/timmy/.local/state/truffle/logs/20261020-141233_ab-12-ts1-01_line_12.log
   /home/timmy/.local/state/truffle/debug.log
-  /home/timmy/truffle-export-20261020-143005.csv
 ```
 
-- **`truffle --check`** from any shell names the log folder, the debug log and how long logs are kept.
+- **`Ctrl-G`**, then **`f`**, lists this session's log files; the **help** page's Setup block names the
+  log folder and how long logs are kept.
 
 A second TRuffle window of yours that logs at the same time shows up in the list too — they share the folder.
 
@@ -1051,20 +1024,20 @@ A second TRuffle window of yours that logs at the same time shows up in the list
 | Multi-connect: *"COULD NOT BE LOGGED IN"* | That pane never got its login from TRuffle and asked you instead. It names the devices. Run `truffle --debug`, connect the same way again, and send the [debug log](#debug-log) with the message - a pane that is simply not held a password says `asks for the password` instead, which is normal |
 | Terminal server: *"No login prompt on the line"* | The console is still logged in (you see a CLI prompt) or busy. TRuffle typed nothing — log out of what's there or log in by hand. `truffle --debug` shows what the line sent |
 | `no 'IP' column` although the header has one | A `#` comment line above the header with a `,` in it - the delimiter was guessed from it. Fixed in 2.6; before that, move the comment below the header line |
-| Terminal server: a row is not recognised | Its name doesn't match `console_hosts` (default `*-*-ts?-*`). `truffle --check` counts the terminal servers it found |
-| `ssh : NOT FOUND` in `truffle --check` with a wrapper like `ssh_command = ct ssh` | The wrapper is not on the `PATH` of the server - give its full path (`ssh_command = /usr/local/bin/ct ssh`). With or without quotes around the value works the same since 2.2.1. TRuffle now [connects without it](#a-wrapper-in-front-of-ssh-ct-chromaterm) rather than failing, so `--check` calls this a warning |
+| Terminal server: a row is not recognised | Its name doesn't match `console_hosts` (default `*-*-ts?-*`), or the column form names a column the list hasn't got. **details** on the row says whether TRuffle sees it as a terminal server |
+| `NOT FOUND` next to `ssh` in the help page's Setup block | The `ssh_command` wrapper is not on the `PATH` of this server - give its full path (`ssh_command = /usr/local/bin/ssh`). With or without quotes around the value works the same since 2.2.1. TRuffle [connects with plain ssh](#a-wrapper-in-front-of-ssh) rather than failing |
 | `ct could not be run` before every login | chromaterm is missing from this host (another jump host, a deleted venv). TRuffle connects without the colours; fixing the `PATH` or giving `ssh_command` the full path stops the message |
 | With a wrapper (`ssh_command = ct ssh`): `Ctrl-C` on a connect that hangs showed `ok` in the SSH column | Fixed in 2.6. The wrapper exits `0` when the ssh inside it is interrupted, and that `0` was read as a clean session. It is recorded as `failed` / *cancelled while connecting* now |
 | With a wrapper (`ssh_command = ct ssh`) the password is not typed in, Enter gives `Permission denied` | Fixed in 2.2.1: the wrapper runs ssh on a terminal of its own, which before looked like a finished login. If it still happens, connect once with `truffle --debug` and look at the [debug log](#debug-log) |
 | Login works with plain ssh but not in TRuffle | Start with `truffle --debug`, try again, and look at the [debug log](#debug-log) |
-| `Ctrl-G` shows the log directory as `…/truffle/logs` | The window is only so wide: a path that does not fit keeps its **end**, with `…` for what was dropped (`~` stands for your home directory). `f` in that window, `truffle --logs` and `truffle --check` print every path in full |
+| `Ctrl-G` shows the log directory as `…/truffle/logs` | The window is only so wide: a path that does not fit keeps its **end**, with `…` for what was dropped (`~` stands for your home directory). `f` in that window, and the **help** page's Setup block, show every path in full |
 | A sentence in a window stops mid-word, with or without a `…` | Fixed in 2.6: the windows wrap their text and grow for it. A `…` is now left only when the screen is too **short** for the window to grow - make the terminal a few rows taller. See [terminal size](#1-check-the-requirements) |
 | In a tmux pane I can't scroll back with the scrollbar or the wheel to copy something | tmux owns that history and your terminal cannot reach it — `Ctrl-b [` scrolls it; for a whole config dump switch the [session log](#session-logging) on first. [The whole story](#scrolling-back-and-copying-in-a-pane) |
 | It scrolls back, but only a screenful or two | tmux keeps 2000 lines per pane by default. TRuffle keeps 20000 on its own sessions; for the panes you open yourself put `set -g history-limit 50000` in `~/.tmux.conf` ([example](tmux.conf.example)) |
 | The mouse is tmux's in TRuffle's panes and I want to select text without `Shift` | TRuffle turns the mouse on in its own sessions so the wheel scrolls. `Ctrl-b m` turns it off for that session - your own tmux sessions are not touched |
 | Screen garbled, or still the old size after resizing the window | `Ctrl-L`. TRuffle follows a resize within a fraction of a second, also after an ssh session; if not, `Ctrl-L` redraws |
-| Every ssh shows `failed`, even good logins | Run `truffle --check`: if `ssh results` says `NOT RELIABLE`, TRuffle cannot see sessions start on this system - send the output. Also check `ssh_options` has no `-T` / `RequestTTY=no` |
-| Not sure what's wrong | `truffle --check` |
+| Every ssh shows `failed`, even good logins | Check `ssh_options` has no `-T` / `RequestTTY=no`: TRuffle reads a session as started from the terminal ssh puts it on, and without one there is nothing to see. Connect once with `truffle --debug` and send the [debug log](#debug-log) |
+| Not sure what's wrong | The **help** page's Setup block names everything TRuffle resolved - list, config files, state, logs, ssh, theme. Then `truffle --debug`, reproduce it, and read the [debug log](#debug-log) |
 
 ## Development
 

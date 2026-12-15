@@ -13,7 +13,7 @@ from support import SRC, FakeWin, TempDir, args
 from truffle import config, credentials, inventory, results, state, tmux
 from truffle.results import Results
 from truffle import theme as apptheme
-from truffle.ui import actions, dialogs, draw, keys, pages, switchlist, theme
+from truffle.ui import actions, dialogs, draw, keys, pages, palette, switchlist
 
 
 START, END = "\x1b[200~", "\x1b[201~"
@@ -172,7 +172,7 @@ class TestDetailsPage(unittest.TestCase):
         dev = self.device()
         res = Results()
         res.set("ssh", dev.host, state, time.time(), reason)
-        lines = pages.details_lines(theme.Palette("ascii"), dev, res, 0, 80)
+        lines = pages.details_lines(palette.Palette("ascii"), dev, res, 0, 80)
         return [parts[0][0].strip() for parts in lines], \
                " ".join(parts[-1][0] for parts in lines)
 
@@ -200,15 +200,16 @@ class TestTheme(unittest.TestCase):
     """Theme names are looked up as attributes, so a typo only shows on a rare screen.
     This checks every name the source uses against the palette."""
 
-    def palette(self):
+    def names(self):
+        """Every colour name a theme defines."""
         return set(apptheme.builtin().palette)
 
     def not_colours(self):
         """Everything on a Palette that is NOT a colour name - its methods and its own
         attributes.  Taken from the class, not written out here: a new helper on Palette
         would otherwise fail this test until someone added it to a list by hand."""
-        return set(dir(apptheme.builtin())) | set(dir(theme.Palette)) | set(vars(theme.Palette("ascii"))) \
-            - self.palette()
+        return set(dir(apptheme.builtin())) | set(dir(palette.Palette)) | set(vars(palette.Palette("ascii"))) \
+            - self.names()
 
     def test_every_theme_attribute_exists(self):
         source = ""
@@ -217,19 +218,19 @@ class TestTheme(unittest.TestCase):
                 source += f.read()
         used = set(re.findall(r"\bth\.(\w+)\b", source)) - self.not_colours()
         self.assertTrue(used)
-        self.assertEqual(sorted(used - self.palette()), [], "theme attribute used but not defined")
+        self.assertEqual(sorted(used - self.names()), [], "theme attribute used but not defined")
 
     def test_status_and_banner_styles_exist(self):
-        palette = self.palette()
+        names = self.names()
         for state in (results.PING_UP, results.PING_DOWN, results.SSH_OK, results.SSH_FAILED, results.WAIT):
-            style = theme.STATUS_STYLE[state]
-            self.assertIn(style, palette)
-            self.assertIn(style + "_sel", palette)       # built as style + "_sel" when selected
-        for i in range(1, len(theme.BANNER) + 1):
-            self.assertIn("banner%d" % i, palette)
+            style = palette.STATUS_STYLE[state]
+            self.assertIn(style, names)
+            self.assertIn(style + "_sel", names)         # built as style + "_sel" when selected
+        for i in range(1, len(palette.BANNER) + 1):
+            self.assertIn("banner%d" % i, names)
 
     def test_mono_fallback_covers_only_real_names(self):
-        self.assertEqual(sorted(set(apptheme.MONO) - self.palette()), [])
+        self.assertEqual(sorted(set(apptheme.MONO) - self.names()), [])
 
 
 class TestPaste(unittest.TestCase):

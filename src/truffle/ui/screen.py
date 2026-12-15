@@ -9,7 +9,7 @@ import time
 from .. import terminal
 from .draw import fit, fit_hints, put, wrap_lines
 from .keys import read_key
-from .theme import Palette
+from .palette import Palette
 
 
 class Screen(object):

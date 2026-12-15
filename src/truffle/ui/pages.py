@@ -13,7 +13,7 @@ from ..logs import keep_text
 from ..results import SSH_FAILED
 from ..terminal import which
 from ..tmux import MAX_PANES, back_key
-from .theme import BANNER
+from .palette import BANNER
 
 COMMANDS = ["ssh", "ping", "details", "help", "exit"]
 
@@ -39,12 +39,12 @@ def ssh_text(cfg):
     return "%s NOT FOUND - connecting with plain ssh instead" % program
 
 
-def help_sections(cfg, switches):
+def help_sections(cfg, switches, picked=None):
     """The help page as plain data, so it renders and tests the same: ("section", title)
     and ("item", key, text).  Short on purpose - the README explains."""
     lifetime = ("%s after you typed it, or when you quit" % minutes_text(cfg.password_lifetime)
                 if cfg.password_lifetime else "when you quit")
-    return [
+    setup = [
         ("section", "Keys"),
         ("item", "Up Down PgUp PgDn Home End", "select a device"),
         ("item", "Left Right  Enter", "choose a command, run it"),
@@ -93,13 +93,21 @@ def help_sections(cfg, switches):
             cfg.live.theme, SEP_HINT,
             " ".join(cfg.highlight_command) if cfg.highlight_command
             else "the theme's colours" if cfg.live.highlight else "not coloured")),
-    ] + [("item", "Retired option", "%s - ignored, delete the line" % r) for r in cfg.retired]
+    ]
+    # Which column became the name and which the address.  With an IPAM export whose headers
+    # are nothing like Name and IP, this is the line that says whether TRuffle guessed right -
+    # and the name is what marks, groups and history are keyed by, so a wrong guess matters.
+    if picked:
+        setup.append(("item", "Name / IP columns", "%s  %s  %s"
+                      % (picked["name"], SEP_HINT, picked["host"])))
+    setup += [("item", "Retired option", "%s - ignored, delete the line" % r) for r in cfg.retired]
+    return setup
 
 
-def help_lines(th, cfg, switches):
+def help_lines(th, cfg, switches, picked=None):
     lines = [[(b, getattr(th, "banner%d" % (i + 1)))] for i, b in enumerate(BANNER)]
     lines += [[], [(TITLE, th.brand), ("   v" + VERSION, th.hint)], []]
-    for entry in help_sections(cfg, switches):
+    for entry in help_sections(cfg, switches, picked):
         if entry[0] == "section":
             lines += [[], [(entry[1].upper(), th.head)]]
         else:

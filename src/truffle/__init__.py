@@ -25,7 +25,7 @@ How the package is cut, from the bottom up - a module only imports the ones abov
 the one you picked, and tmux and highlight need a theme too, so a theme cannot live in ui/.
 
 Renaming the program: everything structural is in the block of constants below, plus the
-`truffle` launcher, the `src/truffle` folder and the BANNER in ui/theme.py.  The product
+`truffle` launcher, the `src/truffle` folder and the BANNER in ui/palette.py.  The product
 name in messages and docstrings is prose - change it by hand, for tone.
 """
 
