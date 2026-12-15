@@ -43,6 +43,11 @@ class SwitchList(object):
             self.columns, self.picked = [("Name", "Name"), ("IP", "IP")], {"name": "Name", "host": "IP"}
             self.fields = Fields(["Name", "IP"], self.columns)
             self.loaded = []
+            # The warnings went with the devices they were about.  Without this, Ctrl-R
+            # after the list went away (an NFS mount dropped, a file being rewritten) still
+            # reported the duplicate IPs of the load BEFORE it, naming devices that are no
+            # longer there, next to "device list not found".
+            self.issues = []
         else:
             self.load_error = None
             self.loaded, self.columns, self.picked = devices, columns, picked

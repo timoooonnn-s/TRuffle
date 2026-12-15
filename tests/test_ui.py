@@ -80,6 +80,25 @@ class TestHelpPageSetup(TempDir):
         self.assertIn("43 days ago", text)
         self.assertIn(time.strftime("%Y-%m-%d", time.localtime(when)), text)
 
+    def test_the_data_warnings_are_readable_somewhere(self):
+        """Cutting `truffle --check` took the only place that printed them with it, and
+        the main screen went on counting them: "3 warnings in the device list", with
+        nowhere to go and read what they were."""
+        csv = self.write("sw.csv", "Name;IP\nsw1;10.0.0.1\nsw2;10.0.0.1\nsw3;\n")
+        conf = self.write("c.conf", "[truffle]\ndata = %s\n" % csv)
+        cfg = config.load_config(args(config=conf))
+        report = {}
+        headers, rows = inventory.read_table(cfg.data, report)
+        devices, _, _, picked = inventory.build_devices(headers, rows, cfg)
+        issues = inventory.data_issues(devices, report["lines"], report["issues"], picked["name"])
+        self.assertTrue(issues, "the duplicate IP and the missing one should be reported")
+        text = "\n".join(" ".join(e[1:]) for e in pages.help_sections(cfg, 3, picked, issues))
+        for issue in issues:
+            self.assertIn(issue, text)
+        # and nothing about them on a list that has none
+        clean = "\n".join(" ".join(e[1:]) for e in pages.help_sections(cfg, 3, picked, []))
+        self.assertNotIn("warning", clean.lower())
+
     def test_without_a_device_list_it_says_nothing_about_a_date(self):
         conf = self.write("c.conf", "[truffle]\ndata = %s/nope.csv\n" % self.tmp)
         cfg = config.load_config(args(config=conf))
@@ -440,6 +459,21 @@ class TestSwitchList(TempDir):
         lst = switchlist.SwitchList(cfg, state.UserState(os.path.join(self.tmp, "st")), Results())
         self.assertEqual(lst.load(), [])
         return lst
+
+    def test_a_list_that_went_away_takes_its_warnings_with_it(self):
+        """Ctrl-R after the list disappeared - an NFS mount dropped, the file half-written -
+        kept reporting the data problems of the load before it, naming devices that are no
+        longer there, right next to "device list not found"."""
+        csv = self.write("sw.csv", "Name;IP\nsw1;10.0.0.1\nsw2;10.0.0.1\n")   # duplicate IP
+        conf = self.write("c.conf", "[truffle]\ndata = %s\n" % csv)
+        lst = switchlist.SwitchList(config.load_config(args(config=conf)),
+                                    state.UserState(os.path.join(self.tmp, "st")), Results())
+        lst.load()
+        self.assertTrue(lst.issues, "the duplicate IP should have been reported")
+        os.remove(csv)
+        lst.load()
+        self.assertTrue(lst.load_error)
+        self.assertEqual(lst.issues, [])
 
     def test_marks_survive_a_new_search_and_keep_their_order(self):
         lst = self.make()

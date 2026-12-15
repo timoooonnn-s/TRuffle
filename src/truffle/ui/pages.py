@@ -39,7 +39,7 @@ def ssh_text(cfg):
     return "%s NOT FOUND - connecting with plain ssh instead" % program
 
 
-def help_sections(cfg, switches, picked=None):
+def help_sections(cfg, switches, picked=None, issues=()):
     """The help page as plain data, so it renders and tests the same: ("section", title)
     and ("item", key, text).  Short on purpose - the README explains."""
     lifetime = ("%s after you typed it, or when you quit" % minutes_text(cfg.password_lifetime)
@@ -101,13 +101,19 @@ def help_sections(cfg, switches, picked=None):
         setup.append(("item", "Name / IP columns", "%s  %s  %s"
                       % (picked["name"], SEP_HINT, picked["host"])))
     setup += [("item", "Retired option", "%s - ignored, delete the line" % r) for r in cfg.retired]
+    # The data check's own findings.  They used to be reachable only through `truffle
+    # --check`; when that went, the main screen still counted them ("3 warnings in the
+    # device list") and there was no longer anywhere to read what they were.
+    if issues:
+        setup.append(("section", "Device list warnings"))
+        setup += [("item", "", issue) for issue in issues]
     return setup
 
 
-def help_lines(th, cfg, switches, picked=None):
+def help_lines(th, cfg, switches, picked=None, issues=()):
     lines = [[(b, getattr(th, "banner%d" % (i + 1)))] for i, b in enumerate(BANNER)]
     lines += [[], [(TITLE, th.brand), ("   v" + VERSION, th.hint)], []]
-    for entry in help_sections(cfg, switches, picked):
+    for entry in help_sections(cfg, switches, picked, issues):
         if entry[0] == "section":
             lines += [[], [(entry[1].upper(), th.head)]]
         else:

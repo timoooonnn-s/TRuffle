@@ -116,8 +116,10 @@ class App(object):
             self.message("; ".join(warns), error=True, seconds=15)
         elif self.list.issues:
             n = len(self.list.issues)
-            self.message("%d warning%s in the device list - run: truffle --check" % (n, "" if n == 1 else "s"),
-                         error=True, seconds=15)
+            # Not "^G": that is the settings window.  The warnings are on the help page,
+            # and naming the wrong key is worse than naming none.
+            self.message("%d warning%s in the device list - the help command lists them"
+                         % (n, "" if n == 1 else "s"), error=True, seconds=15)
 
     def save_results(self):
         self.store.save_results(self.results)
@@ -313,7 +315,8 @@ class App(object):
             return False
         if command == "help":
             self.screen.show_text("help", lines=help_lines(self.screen.th, self.cfg,
-                                                           len(self.list.devices), self.list.picked))
+                                                           len(self.list.devices), self.list.picked,
+                                                           self.list.issues))
             return True
         if command in ("ssh", "ping") and self.run_on_marks(command):
             return True
