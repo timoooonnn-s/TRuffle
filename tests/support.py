@@ -4,6 +4,7 @@ Run from the repository root:  python3 tests/run.py fast   (about 3 seconds)
                               python3 tests/run.py        (everything, about 4 minutes)
 """
 import atexit
+import contextlib
 import os
 import shutil
 import subprocess
@@ -141,6 +142,11 @@ class FakeScr(object):
     def clear(self):
         self.cells = [[" "] * self.w for _ in range(self.h)]
 
+    # The main view erases rather than clears (clear() forces a full repaint on a real
+    # terminal, which flickers).  Without this, nothing that draws the LIST could be
+    # driven here at all - which is why nothing was, until App was.
+    erase = clear
+
     def keypad(self, on):
         pass
 
@@ -181,6 +187,27 @@ def fake_screen(height=24, width=100, keys=(), theme=None):
     from truffle.ui.screen import Screen
     scr = FakeScr(height, width, keys)
     return Screen(scr, "ascii", theme), scr
+
+
+@contextlib.contextmanager
+def fake_app(cfg, height=24, width=100, keys=()):
+    """A real App on a FakeScr - the whole main screen, keys in and text out.
+
+    App was the one thing no test ever built, and so `ui/listview.py` - the table, the
+    scrollbar, the column widths - was only ever exercised by hand.  Two calls in its
+    constructor want a terminal that curses has initialised: `flushinp` and the escape
+    that turns bracketed paste on.  They are stubbed for the duration and put back."""
+    from truffle.ui.app import App
+    from truffle.ui import screen as screen_mod
+    flushinp, paste = curses.flushinp, screen_mod.terminal.bracketed_paste
+    curses.flushinp = lambda: None
+    screen_mod.terminal.bracketed_paste = lambda on: None
+    try:
+        scr = FakeScr(height, width, keys)
+        yield App(scr, cfg), scr
+    finally:
+        curses.flushinp = flushinp
+        screen_mod.terminal.bracketed_paste = paste
 
 
 class FakeWin(object):

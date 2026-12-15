@@ -162,10 +162,10 @@ def main(argv):
         print("Next:  cd %%s && cp data.example.csv data.csv   (then add your switches)" %% target)
     if os.path.isdir(os.path.join(target, ".git")):
         print("Git:   cd %%s && git status   (then commit + push as usual)" %% target)
-    # Was `truffle --check`, which the installer kept recommending for a while after the
-    # flag was cut.  The setup page inside the program says the same and more, and it is
-    # one keystroke away from where you already are.
-    print("Start: %%s          (^G shows the setup page: ssh, theme, paths)"
+    # Was `truffle --check`, which the installer kept recommending after the flag was
+    # cut.  The help page's Setup block says the same and more - and NOT ^G, which is the
+    # settings window: it has the theme and the log paths, but not which ssh runs.
+    print("Start: %%s          (its help page names the ssh, the paths and the list)"
           %% os.path.join(target, "truffle"))
 
 

@@ -34,9 +34,10 @@ each feature was read in both, and the better one kept.
 - **Export (`^E`, CSV/TSV out).** It wrote the list you could already see to a file, needed
   its own column plumbing through `SwitchList`, and bought back nine columns of the footer
   when it went.
-- **`truffle --check`.** A second, worse version of what the `^G` setup page already shows.
-  The page gained the two things only `--check` had said: which `ssh` actually runs, and
-  which column became the name and which the address.
+- **`truffle --check`.** A second, worse version of what the help page's Setup block
+  already shows. That block gained the three things only `--check` had said: which `ssh`
+  actually runs, which column became the name and which the address, and the data check's
+  own warnings.
 
 ### Fixed
 
@@ -90,6 +91,13 @@ four minutes. `python3 tests/run.py` runs both.
 
 New: every shipped theme is checked for two roles sharing a colour and for a title that
 collapses into the body text; the README's own links are checked against its headings.
+
+And the main screen itself. `App` was the one thing no test had ever built, so the table,
+the scrollbar and the column widths were only ever checked by looking at them. It is now
+driven with seeded key sequences at four screen sizes, and again while the window is
+resized between keystrokes — because `put()` clips instead of raising, which is what keeps
+a narrow screen readable and also what hides a layout bug. Two invariants are asserted:
+nothing raises, and the selected row is actually among the rows drawn.
 
 ### Known and deliberate
 

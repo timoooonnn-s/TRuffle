@@ -3,12 +3,14 @@
 import csv
 import glob
 import os
+import random
 import re
 import textwrap
 import time
 import types
 import unittest
 
+import support
 from support import SRC, FakeWin, TempDir, args
 from truffle import config, credentials, inventory, results, state, tmux
 from truffle.results import Results
@@ -447,6 +449,119 @@ class TestStatusAge(unittest.TestCase):
         widths = dict((kind, width) for _, width, kind in results.STATUS_COLUMNS)
         self.assertGreaterEqual(widths["ssh"], len("● failed 47h"))
         self.assertGreaterEqual(widths["ping"], len("● down 47h"))
+
+
+class TestTheWholeMainScreen(TempDir):
+    """App itself, which no test had ever built - so the table, the scrollbar and the
+    column widths in ui/listview.py were only ever checked by looking at them.
+
+    Keys that open a window of their own (Enter, ^N, ^P, ^T) are left out: those windows
+    wait for keys and are driven in their own tests.  What is left is the main screen -
+    moving, searching, marking - and the arithmetic behind drawing it."""
+
+    KEYS = ["UP", "DOWN", "PGUP", "PGDN", "HOME", "END", "LEFT", "RIGHT", "ESC",
+            "TAB", "BTAB", "BACKSPACE", "DEL", "^A", "^W", "^U", "^R", "^L",
+            "a", "b", "1", "-", ":", "'", "*", "|", "@", "s", "w", " ", "z"]
+    # 80x24 is the floor; 40 wide and 11 high are under it on purpose - a window that small
+    # must still not raise, because put() clipping is what keeps it readable, not luck.
+    SIZES = ((24, 80), (24, 100), (14, 80), (11, 40))
+
+    def app_config(self, rows=40):
+        lines = ["sw-%02d;10.0.%d.%d;site%d;core" % (i, i // 250, i % 250 + 1, i % 3)
+                 for i in range(rows)]
+        csv = self.write("d.csv", "Name;IP;site;type\n" + "\n".join(lines) + "\n")
+        conf = self.write("c.conf", "[truffle]\ndata = %s\nstate_dir = %s\n"
+                                    "columns = Name, IP, site, type\n"
+                                    % (csv, os.path.join(self.tmp, "state")))
+        return config.load_config(args(config=conf))
+
+    def test_no_key_sequence_breaks_the_main_screen(self):
+        """Seeded, so a failure names the seed, the size and the keys that got there."""
+        cfg = self.app_config()
+        for seed in range(6):
+            for h, w in self.SIZES:
+                rnd = random.Random(seed)
+                with support.fake_app(cfg, h, w) as (app, _):
+                    sent = []
+                    for _ in range(150):
+                        key = rnd.choice(self.KEYS)
+                        sent.append(key)
+                        try:
+                            app.handle(key)
+                            app.draw()
+                        except Exception as e:          # noqa: BLE001 - that IS the assertion
+                            self.fail("seed %d at %dx%d, keys %s: %s: %s"
+                                      % (seed, h, w, sent[-10:], type(e).__name__, e))
+
+    def test_the_selected_row_is_always_on_the_screen(self):
+        """put() clips instead of raising, so a cursor scrolled off the table draws
+        nothing at all and the user sees no selected row - with no error anywhere."""
+        cfg = self.app_config()
+        for seed in range(6):
+            for h, w in self.SIZES:
+                rnd = random.Random(seed + 100)
+                with support.fake_app(cfg, h, w) as (app, _):
+                    for _ in range(150):
+                        app.handle(rnd.choice(self.KEYS))
+                        app.draw()
+                        if app.list.selected() is None:
+                            continue
+                        top, body = app.view.top, app.view.body_h
+                        self.assertTrue(top <= app.list.cursor < top + body,
+                                        "seed %d at %dx%d: row %d is outside the drawn "
+                                        "rows %d..%d" % (seed, h, w, app.list.cursor,
+                                                         top, top + body - 1))
+
+    # Sizes a PuTTY window really passes through while it is dragged, plus some that are
+    # absurd.  3x10 cannot show a table at all; it must still not raise.
+    RESIZES = ((24, 80), (24, 100), (50, 200), (14, 80), (11, 40), (5, 20), (3, 10),
+               (40, 60), (24, 300), (60, 80))
+
+    def test_resizing_the_window_mid_search_breaks_nothing(self):
+        """A dragged PuTTY window changes the size between two keys.  Everything the table
+        is drawn from - the column widths, the rows there is room for, the scroll position -
+        is recomputed from it, and that arithmetic had no test at all."""
+        cfg = self.app_config(rows=30)
+        for seed in range(6):
+            rnd = random.Random(seed + 200)
+            with support.fake_app(cfg, 24, 80) as (app, scr):
+                sent = []
+                for _ in range(120):
+                    if rnd.random() < 0.25:
+                        h, w = rnd.choice(self.RESIZES)
+                        scr.h, scr.w = h, w
+                        scr.cells = [[" "] * w for _ in range(h)]
+                        sent.append("resize to %dx%d" % (h, w))
+                    key = rnd.choice(self.KEYS)
+                    sent.append(key)
+                    try:
+                        app.handle(key)
+                        app.draw()
+                    except Exception as e:          # noqa: BLE001 - that IS the assertion
+                        self.fail("seed %d, %s: %s: %s"
+                                  % (seed, sent[-8:], type(e).__name__, e))
+                    # Only on a screen with room for a table: at 3 or 5 rows high there is
+                    # none, and what the cursor then points at is not drawn either way.
+                    if app.list.selected() is not None and scr.h >= 11:
+                        top, body = app.view.top, app.view.body_h
+                        self.assertTrue(top <= app.list.cursor < top + body,
+                                        "seed %d: row %d outside %d..%d at %dx%d (%s)"
+                                        % (seed, app.list.cursor, top, top + body - 1,
+                                           scr.h, scr.w, sent[-4:]))
+
+    def test_the_list_is_drawn_with_the_devices_in_it(self):
+        """The plain case, so the fuzz above is not the only thing that builds an App."""
+        cfg = self.app_config(rows=5)
+        with support.fake_app(cfg, 24, 100) as (app, scr):
+            app.draw()
+            text = scr.text()
+            for name in ("sw-00", "sw-04"):
+                self.assertIn(name, text)
+            for ch in "sw-03":                 # one key at a time, as a terminal sends it
+                app.handle(ch)
+            app.draw()
+            self.assertIn("sw-03", scr.text())
+            self.assertNotIn("sw-00", scr.text())
 
 
 class TestSwitchList(TempDir):
