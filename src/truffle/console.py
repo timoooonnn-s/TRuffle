@@ -15,6 +15,10 @@ LOGIN_REFUSED = re.compile(r"login incorrect|authentication failed|incorrect pas
 CONSOLE_QUIET = 1.0          # the terminal server says nothing for this long: it let us in
 CONSOLE_WAKE = 5.0           # seconds for the line to show its login prompt after Enter
 CONSOLE_WAITING_NOTE = 8.0   # no answer this long after the password: say why it takes so long
+# What connect.py PRINTS on the terminal when a console session opens.  The console
+# WINDOW says the same four things in dialogs.py, in its own words, because there they
+# sit under a labelled field and name the user ("its local account timmy").  Standalone
+# prose and a field hint are not one text with a flag on it; they are two.
 SERVER_MODE_TEXT = {"radius": "your RADIUS login", "local": "its local account, TRuffle types it"}
 MODE_TEXT = {"radius": "your RADIUS login, TRuffle types it",
              "local": "the device's local account, TRuffle types it",
@@ -126,6 +130,9 @@ class ConsoleLogin(object):
     # Not Ctrl-]: that is AltGr on a Swiss keyboard.
     EXIT_KEY, EXIT_NAME = b"\x11", "Ctrl-Q"
 
+    # wait: seconds for the device behind the terminal server to answer.  pane.py passes
+    # Config.console_login_wait, whose default is this same 240 - `console_login_wait`
+    # was retired as an option, not as a value, so the two have to agree.
     def __init__(self, user=None, password=None, mode="manual", wait=240,
                  quiet=CONSOLE_QUIET, wake=CONSOLE_WAKE, notes=None, server_mode="radius"):
         self.user, self.password, self.mode = user, password, mode

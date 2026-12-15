@@ -188,7 +188,7 @@ From top to bottom:
 | `Ctrl-T` | back into the running [tmux session](#several-devices-at-once-tmux) |
 | `Ctrl-b [` | in a tmux pane: [scroll back / copy](#scrolling-back-and-copying-in-a-pane) — tmux keeps that history, your terminal's scrollbar cannot reach it |
 | `Ctrl-K` | close the running tmux sessions (asks first) |
-| `Ctrl-G` | [settings](#settings) for this session: session log, debug log, forget one login or all of them, log files |
+| `Ctrl-G` | [settings](#settings) for this session: the [colour theme](#colours-and-symbols), session log, debug log, colour in ssh, forget one login or all of them, log files |
 | `Ctrl-R` | reload the device list |
 | `Ctrl-L` | redraw the screen |
 | `Ctrl-C` | quit |

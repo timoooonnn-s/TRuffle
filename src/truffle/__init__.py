@@ -74,4 +74,5 @@ def private_dir(path):
 # The install folder: the one holding the `truffle` launcher, truffle.conf and data.csv.
 INSTALL_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 LAUNCHER = os.path.join(INSTALL_DIR, NAME)               # what tmux panes and the recorder run
-THEME_DIR = os.path.join(INSTALL_DIR, "themes")          # themes/<name>.conf
+THEME_FOLDER = "themes"                                  # themes/<name>.conf
+THEME_DIR = os.path.join(INSTALL_DIR, THEME_FOLDER)

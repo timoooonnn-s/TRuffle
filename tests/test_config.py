@@ -22,7 +22,7 @@ class TestConfig(TempDir):
 
     def test_a_retired_option_is_ignored_and_named_not_refused(self):
         """The config review (2026-12-06) took options out.  An existing truffle.conf that
-        still sets one must keep starting TRuffle - --check names the line to delete."""
+        still sets one must keep starting TRuffle - the help page names the line to delete."""
         conf = self.write("old.conf", "[truffle]\ndata_max_age_days = 30\ntmux_mouse = yes\n"
                                       "ssh_fallback = no\nconnect_timeout = 99\n")
         cfg = config.load_config(args(config=conf))
@@ -48,8 +48,8 @@ class TestConfig(TempDir):
 
     def test_no_config_file_of_this_machine_is_read_in_a_test(self):
         """The install folder's truffle.conf used to reach the tests: `ssh_command =
-        "ct ssh"` in a developer's own copy failed the argv and --check tests, and the
-        site's settings would do the same on the server (tests/support.py)."""
+        "ct ssh"` in a developer's own copy failed the argv tests, and the site's settings
+        would do the same on the server (tests/support.py)."""
         self.assertEqual(config.load_config(args()).files, [])
         self.assertEqual(config.load_config(args()).ssh_command, ["ssh"])
 

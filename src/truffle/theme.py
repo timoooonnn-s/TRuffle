@@ -29,7 +29,7 @@ import configparser
 import os
 import re
 
-from . import THEME_DIR as _THEME_DIR, private_dir
+from . import THEME_FOLDER, private_dir
 from .colour import DEFAULT, basic, mix, readable, shade
 
 # A theme names these, and nothing else is required.  (fg, bg, flags); bg DEFAULT = the
@@ -310,9 +310,10 @@ def save_theme(state_dir, key):
 
 def theme_dir():
     """Where themes/ is, asked each time: the tests point INSTALL_DIR somewhere clean, and
-    a path captured at import would still read the one next to the source."""
+    a path captured at import would still read the one next to the source.  Hence the
+    folder NAME, not THEME_DIR, which this used to import only to take it apart again."""
     from . import INSTALL_DIR
-    return os.path.join(INSTALL_DIR, os.path.basename(_THEME_DIR))
+    return os.path.join(INSTALL_DIR, THEME_FOLDER)
 
 
 def theme_path(key):
