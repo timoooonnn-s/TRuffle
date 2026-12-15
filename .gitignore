@@ -1,6 +1,8 @@
-# Site specific - keep switch lists and local settings out of git
-data.csv
-truffle.conf
+# Site specific - keep switch lists and local settings out of git.
+# Anchored to the root: these two are the site's own files next to the launcher, and an
+# unanchored pattern also matched themes/truffle.conf - the built-in theme.
+/data.csv
+/truffle.conf
 *.log
 __pycache__/
 *.pyc
