@@ -68,7 +68,7 @@ class Runtime:
     debug: bool
     charset_setting: str        # auto / unicode / ascii
     theme: str                  # themes/<theme>.conf - the one picked in Ctrl-G wins
-    highlight: bool             # colours in what ssh shows (^K switches it)
+    highlight: bool             # colours in what ssh shows (^G then c switches it)
 
     # field -> the `truffle --pane` flag that switches it on.  A field with a value rather
     # than an on/off (the charset, the theme) is handled in pane_args below.

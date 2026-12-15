@@ -366,6 +366,11 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
         tmux_try("set-option", "-t", session_target(session), SYNC_OPTION, "on")
         sync_when_all_in(session)            # every pane may be in already
     tmux_try("set-window-option", "-t", session, "pane-border-status", "top")
+    # The plain format first, and ALWAYS: the border bar is switched on a line above, and
+    # without a format tmux fills it with its own default (the pane index and the running
+    # command) instead of the pane title, which is the device's name.  style_session sets
+    # a coloured version of the same thing over it.
+    tmux_try("set-window-option", "-t", session, "pane-border-format", " #{pane_title} ")
     if theme is not None:
         style_session(session, theme, basic_colours)
     tmux_try("set-option", "-t", session, "status-left", "[TRuffle]  ")

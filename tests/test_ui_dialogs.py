@@ -170,6 +170,52 @@ class TestGroupDialog(DialogTest):
         self.assertIn("sw1, sw2, sw3", self.scr.text())
 
 
+class TestTheWindowFrameHolds(unittest.TestCase):
+    """Nothing a window draws may cross its own right frame.
+
+    Three separate floors used to win over the room actually available - the field's six
+    columns, the Pick arrows' fixed width, and `wrapped`'s refusal to wrap below ten - so
+    from 28 columns down the fields, the arrows and the sentences were drawn THROUGH the
+    border, and at 20 columns the field was drawn outside the window altogether.  Labels
+    on Shown and Pick rows were not clipped at all.
+    """
+
+    # A window needs two frame columns and two margins before it can hold anything, so
+    # below a window width of about seven there is nothing to keep inside: `Form.width()`
+    # is the terminal less six, which makes 13 columns the narrowest real terminal.
+    NARROWEST = 13
+
+    def rows(self):
+        return [form.Shown("Address", "10.0.0.1"),
+                form.Entry("User", "timmy", hint="your RADIUS login"),
+                form.Entry("Password", "secret", mask=True),
+                form.Pick("Login", "radius", hint="a hint"),
+                form.Err("wrong password"), form.Gap(),
+                form.Note("In memory only, never written to disk")]
+
+    def test_nothing_is_drawn_past_the_right_frame_at_any_usable_width(self):
+        for w in range(self.NARROWEST, 101):
+            for h in (24, 14, 11, 8):
+                screen, scr = fake_screen(h, w)
+                shape = form.Form(screen, "Login", "asked once")
+                shape.draw(self.rows(), 1, (("Enter", "ok"), ("ESC", "cancel")))
+                for line in (text.rstrip() for text in scr.lines()):
+                    body = line.lstrip()
+                    if body.startswith("|"):
+                        self.assertTrue(line.endswith("|"),
+                                        "%dx%d: %r crosses the window's right frame"
+                                        % (w, h, line))
+
+    def test_the_label_gives_way_before_the_frame_does(self):
+        """On a narrow window the value is pulled left, so a field still has somewhere to
+        be - rather than the field keeping its width and the border losing."""
+        wide = form.Entry("User", "timmy").value_at(60)
+        narrow = form.Entry("User", "timmy").value_at(18)
+        self.assertEqual(wide, form.VALUE_X, "a wide window should not move the value")
+        self.assertLess(narrow, wide, "a narrow window should pull the value left")
+        self.assertGreater(narrow, form.LABEL_X, "the label still needs a column")
+
+
 class TestFormLayout(unittest.TestCase):
     """The arithmetic on its own."""
 

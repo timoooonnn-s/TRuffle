@@ -24,6 +24,7 @@ from .draw import fit, put
 LABEL_X = 3                 # the label, from the window's left edge
 VALUE_X = 14                # the field or value
 WIDE_VALUE_X = 21           # ... when a row's label is long (the console window's)
+MIN_FIELD = 6               # columns a field keeps even on a window too narrow for it
 # The lines a window spends on itself: the top frame (which carries the title), a blank
 # line under it, one blank line above the key row, the key row, a blank line under that,
 # and the bottom frame.
@@ -40,7 +41,11 @@ PAD = 2                     # of CHROME: the top blank and the bottom blank
 def wrapped(text, width):
     """A sentence as the lines it needs - never cut, because these are sentences and a
     window can grow.  break_on_hyphens off: a device or account name (ber-core-ts1-a)
-    must not be torn apart at its hyphens."""
+    must not be torn apart at its hyphens.
+
+    The floor of 10 is a layout preference, not a promise: wrapping a sentence into
+    four-column lines helps nobody.  It means a line can come back WIDER than the window,
+    so whoever draws these clips them - see `Note.draw` and `Shown.draw_hint`."""
     return textwrap.wrap(text, max(10, width), break_on_hyphens=False) or [""]
 
 
@@ -63,8 +68,15 @@ class Row(object):
     hint = ""
     value_x = VALUE_X
 
+    def value_at(self, width):
+        """Where this row's value starts.  On a window too narrow for the label column it
+        is pulled left, so the LABEL gives way and never the frame: the field used to keep
+        its six columns whatever the width and was drawn straight THROUGH the right border
+        - and at twenty columns, outside the window altogether."""
+        return min(self.value_x, max(LABEL_X + 1, width - 4 - MIN_FIELD))
+
     def hint_lines(self, width):
-        return wrapped(self.hint, width - self.value_x - 4) if self.hint else []
+        return wrapped(self.hint, width - self.value_at(width) - 4) if self.hint else []
 
     def height(self, width):
         return 1 + len(self.hint_lines(width))
@@ -86,8 +98,12 @@ class Note(Row):
         return len(self.lines(width))
 
     def draw(self, screen, y, x0, width, active, room):
+        # fit(): `wrapped` will not wrap below ten columns, so on a window narrower than
+        # that its lines are wider than the window and ran past the right frame.
+        room_for_line = max(0, width - 2 * LABEL_X)
         for i, line in enumerate(cut_to(self.lines(width), room, screen.sym["more"])):
-            put(screen.scr, y + i, x0 + LABEL_X, line, screen.th.win_hint)
+            put(screen.scr, y + i, x0 + LABEL_X,
+                fit(line, room_for_line, screen.sym["more"]).rstrip(), screen.th.win_hint)
 
 
 class Err(Row):
@@ -123,18 +139,28 @@ class Shown(Row):
     def __init__(self, label, value, hint="", value_x=VALUE_X):
         self.label, self.value, self.hint, self.value_x = label, value, hint, value_x
 
+    def label_room(self, width):
+        """What the label may use: up to where the value starts.  Shown and Pick drew it
+        with no limit at all, so a label longer than a narrow window ran past the frame."""
+        return max(1, self.value_at(width) - LABEL_X - 1)
+
     def draw(self, screen, y, x0, width, active, room):
         scr, th = screen.scr, screen.th
-        put(scr, y, x0 + LABEL_X, self.label, th.win)
-        room_for_value = width - self.value_x - LABEL_X
-        put(scr, y, x0 + self.value_x + 1,
+        value_x = self.value_at(width)
+        put(scr, y, x0 + LABEL_X, fit(self.label, self.label_room(width),
+                                      screen.sym["more"]).rstrip(), th.win)
+        room_for_value = max(0, width - value_x - LABEL_X)
+        put(scr, y, x0 + value_x + 1,
             fit(self.value, room_for_value, screen.sym["more"]), th.win_label)
         self.draw_hint(screen, y, x0, width, room)
 
     def draw_hint(self, screen, y, x0, width, room):
         lines = cut_to(self.hint_lines(width), room - 1, screen.sym["more"]) if room > 1 else []
+        value_x = self.value_at(width)
+        room_for_line = max(0, width - value_x - LABEL_X)       # fit(): see Note.draw
         for i, line in enumerate(lines):
-            put(screen.scr, y + 1 + i, x0 + self.value_x + 1, line, screen.th.win_hint)
+            put(screen.scr, y + 1 + i, x0 + value_x + 1,
+                fit(line, room_for_line, screen.sym["more"]).rstrip(), screen.th.win_hint)
 
 
 class Entry(Shown):
@@ -151,19 +177,22 @@ class Entry(Shown):
 
     def draw(self, screen, y, x0, width, active, room):
         scr, th, sym = screen.scr, screen.th, screen.sym
-        label_room = max(4, (self.value_x - LABEL_X) - 1)
-        put(scr, y, x0 + LABEL_X, fit(self.label, label_room, sym["more"]).rstrip(),
+        value_x = self.value_at(width)
+        put(scr, y, x0 + LABEL_X, fit(self.label, self.label_room(width), sym["more"]).rstrip(),
             th.win_label if active else th.win)
-        fw = max(6, min(self.field_width or width, width - self.value_x - 4))
+        # max(1, ...) and not max(6, ...): the floor used to win over the room actually
+        # there, and the field was then drawn past the window's right frame.  The label
+        # column gives way first (value_at); only once that is spent does the field shrink.
+        fw = max(1, min(self.field_width or width, width - value_x - 4))
         text = sym["mask"] * len(self.value) if self.mask else self.value
         shown = (self.prefix + text)[-fw:]
-        put(scr, y, x0 + self.value_x, " " + shown.ljust(fw), th.field if active else th.field_idle)
+        put(scr, y, x0 + value_x, " " + shown.ljust(fw), th.field if active else th.field_idle)
         if active:
             # min(): a field filled to its width put the cursor one column PAST the field,
             # onto the window frame.  It sits on the last character instead.
-            put(scr, y, x0 + self.value_x + 1 + min(len(shown), fw - 1), " ", th.cursor)
+            put(scr, y, x0 + value_x + 1 + min(len(shown), fw - 1), " ", th.cursor)
         if self.extra:
-            at = x0 + self.value_x + fw + 2
+            at = x0 + value_x + fw + 2
             put(scr, y, at, fit(self.extra, max(0, (x0 + width - 2) - at), sym["more"]), th.win_hint)
         self.draw_hint(screen, y, x0, width, room)
 
@@ -177,10 +206,15 @@ class Pick(Shown):
 
     def draw(self, screen, y, x0, width, active, room):
         scr, th, sym = screen.scr, screen.th, screen.sym
-        put(scr, y, x0 + LABEL_X, self.label, th.win_label if active else th.win)
+        value_x = self.value_at(width)
+        put(scr, y, x0 + LABEL_X, fit(self.label, self.label_room(width), sym["more"]).rstrip(),
+            th.win_label if active else th.win)
         if self.focus:
-            put(scr, y, x0 + self.value_x,
-                " %s %s %s" % (sym["lt"], self.value.ljust(self.pad), sym["gt"]),
+            # fit(): the arrows and the value were a fixed width whatever the window, and
+            # the closing arrow was drawn on top of - or past - the right frame.
+            put(scr, y, x0 + value_x,
+                fit(" %s %s %s" % (sym["lt"], self.value.ljust(self.pad), sym["gt"]),
+                    max(0, width - value_x - 2), sym["more"]).rstrip(),
                 th.field if active else th.field_idle)
         self.draw_hint(screen, y, x0, width, room)
 
