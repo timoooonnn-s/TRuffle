@@ -56,14 +56,14 @@ def pane_main(cfg, socket_path, ticket, host, name, console=None, server_mode="r
               user=None):
     """console: (line, login) - this pane is that line of the terminal server `name`.
     login_kind / user: a saved device's login and, unless it is yours, its ssh user."""
-    notes = Notes(os.environ.get("TERM", "dumb") not in ("", "dumb"), CHARSETS[cfg.charset]["gt"])
+    notes = Notes(os.environ.get("TERM", "dumb") not in ("", "dumb"), CHARSETS[cfg.live.charset]["gt"])
     close = "close this pane"
     if not valid_host(host):
         notes.ask("'%s' is not a usable host." % host, "Press any key to %s ..." % close)
         return 1
     # A pane is recorded through tmux (pipe-pane), never by ssh_flow, so TRuffle can switch
     # the log on and off while it runs - and it is never written twice.
-    record, cfg.session_log = cfg.session_log, False
+    record, cfg.live.session_log = cfg.live.session_log, False
     login, problems = {"user": user or cfg.user}, []
     try:
         login = fetch_login(socket_path, ticket)

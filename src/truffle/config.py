@@ -10,10 +10,7 @@ import shlex
 import shutil
 import time
 
-from . import INSTALL_DIR
-
-CONFIG_NAME = "truffle.conf"
-CONFIG_SECTION = "truffle"
+from . import CONFIG_NAME, CONFIG_SECTION, INSTALL_DIR, STATE_NAME
 
 # How long TRuffle keeps the password, in minutes from when it was TYPED (D28): THE one
 # number to change for the whole team (truffle.conf: password_lifetime).  600 = one working
@@ -54,22 +51,52 @@ class ConfigError(Exception):
 
 
 @dataclasses.dataclass
+class Runtime:
+    """What Ctrl-G flips while TRuffle runs - and therefore EXACTLY what a tmux pane has to
+    be told on its command line.  truffle.conf is never written back, and a pane must not
+    read it for any of these: a Ctrl-G change in TRuffle does not touch the file, so a pane
+    that read the file would disagree with the window that started it.
+
+    `pane_args` is what keeps the two in step: add a field here and give it a flag, and
+    every pane is told about it.  Listing the flags at the call site is how one gets
+    forgotten."""
+    session_log: bool
+    debug: bool
+    charset_setting: str        # auto / unicode / ascii
+
+    # field -> the `truffle --pane` flag that switches it on.  A field with no flag (the
+    # charset, which has three values) is handled in pane_args below.
+    FLAGS = (("session_log", "--log"), ("debug", "--debug"))
+
+    @property
+    def charset(self):
+        """The symbol set in use: 'unicode' or 'ascii'."""
+        return resolve_charset(self.charset_setting)
+
+    def pane_args(self):
+        """The arguments that tell one tmux pane what is switched on right now."""
+        argv = [flag for name, flag in self.FLAGS if getattr(self, name)]
+        if self.charset == "ascii":
+            argv.append("--ascii")          # what TRuffle shows now, Ctrl-G included
+        return argv
+
+
+@dataclasses.dataclass
 class Config:
-    """The resolved settings.  The Ctrl-G screen changes session_log and debug while
-    TRuffle runs; nothing is ever written back to truffle.conf."""
+    """The settings as the config files set them - read once and then left alone.
+    What Ctrl-G flips while TRuffle runs lives in `live` (Runtime), never here."""
+    live: "Runtime"             # what can change while TRuffle runs
     files: list                 # the config files that were read, in order
     data: str                   # the device list
     columns: list               # [(CSV header, table label)]
     user: str
     ssh_command: list
     ssh_options: list
-    session_log: bool
     log_dir: str                # unset in truffle.conf: <state_dir>/logs
     log_keep_days: int          # session logs older than this are deleted at start, 0 = never
     log_max_mb: int             # past this the oldest session logs go at start, 0 = no limit
     state_dir: str
     password_lifetime: int      # minutes, 0 = until TRuffle exits
-    charset_setting: str        # auto / unicode / ascii
     tmux: bool
     console_hosts: list         # lower-case name patterns of terminal servers
     # Fixed since the config review (2026-12-06) - no longer in truffle.conf:
@@ -80,14 +107,8 @@ class Config:
     console_port_base: int = 7000
     console_login_wait: int = 240       # seconds for a device behind a terminal server to answer
     retired: list = dataclasses.field(default_factory=list)    # retired options truffle.conf still sets
-    debug: bool = False
     config_file: str = None     # --config FILE, passed on to tmux panes
     started: float = dataclasses.field(default_factory=time.time)   # logs since then are "this session's"
-
-    @property
-    def charset(self):
-        """The symbol set in use: 'unicode' or 'ascii'."""
-        return resolve_charset(self.charset_setting)
 
     @property
     def debug_log(self):
@@ -148,7 +169,7 @@ def default_user():
 
 def user_config_path():
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "truffle", CONFIG_NAME)
+    return os.path.join(base, STATE_NAME, CONFIG_NAME)
 
 
 def read_config_files(paths):
@@ -215,7 +236,7 @@ def load_config(args):
         data = os.path.abspath(os.path.expanduser(args.data))     # typed on the command line: the CWD is meant
     state_home = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
     state_dir = (resolve_path(raw["state_dir"], bases.get("state_dir", INSTALL_DIR)) if raw["state_dir"]
-                 else os.path.join(state_home, "truffle"))
+                 else os.path.join(state_home, STATE_NAME))
     # Unset, the session logs live in the state folder: XDG_STATE_HOME and `state_dir`
     # then move them too.  The old hard-coded default moved the state and left the logs
     # behind in ~/.local/state/truffle/logs.
@@ -234,22 +255,24 @@ def load_config(args):
         raise ConfigError("charset: use auto, unicode or ascii")
 
     return Config(
+        live=Runtime(
+            session_log=args.log or parse_bool(raw["session_log"], "session_log"),
+            debug=args.debug,
+            charset_setting=charset,
+        ),
         files=files,
         data=data,
         columns=parse_columns(raw["columns"]),
         user=user,
         ssh_command=ssh_command,
         ssh_options=ssh_options,
-        session_log=args.log or parse_bool(raw["session_log"], "session_log"),
         log_dir=log_dir,
         log_keep_days=parse_int(raw["log_keep_days"], "log_keep_days", 0, 3650),
         log_max_mb=parse_int(raw["log_max_mb"], "log_max_mb", 0, 1000000),
         state_dir=state_dir,
         password_lifetime=parse_int(raw["password_lifetime"], "password_lifetime", 0, 1440),
-        charset_setting=charset,
         tmux=parse_bool(raw["tmux"], "tmux"),
         console_hosts=[p.lower() for p in re.split(r"[\s,]+", raw["console_hosts"]) if p],
         retired=retired,
-        debug=args.debug,
         config_file=args.config,
     )

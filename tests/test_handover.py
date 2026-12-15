@@ -279,7 +279,8 @@ class HandoverTest(unittest.TestCase):
 
     def test_the_pane_command_line_carries_no_password(self):
         cfg = config.load_config(args())
-        cfg.config_file, cfg.debug, cfg.session_log = None, False, False
+        cfg.config_file = None
+        cfg.live.debug = cfg.live.session_log = False
         command = tmux.pane_command(cfg, "/tmp/x.sock", "a" * 32, "10.0.0.1", "sw1")
         self.assertNotIn("secret", command)
         self.assertIn("--pane", command)

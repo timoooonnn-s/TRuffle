@@ -56,7 +56,7 @@ class TestConfig(TempDir):
     def test_defaults_resolve_data_next_to_script(self):
         cfg = config.load_config(args())
         self.assertEqual(cfg.data, os.path.join(truffle.INSTALL_DIR, "data.csv"))
-        self.assertFalse(cfg.session_log)
+        self.assertFalse(cfg.live.session_log)
 
     def test_config_file_relative_data_and_overrides(self):
         conf = self.write("my.conf", "[truffle]\ndata = lists/sw.csv\n"
@@ -64,7 +64,7 @@ class TestConfig(TempDir):
         cfg = config.load_config(args(config=conf))
         self.assertEqual(cfg.data, os.path.join(self.tmp, "lists", "sw.csv"))
         self.assertEqual(cfg.columns, [("Name", "Name"), ("location", "Where")])
-        self.assertTrue(cfg.session_log)
+        self.assertTrue(cfg.live.session_log)
         self.assertEqual(cfg.user, "netadmin")
 
     def test_unknown_option_and_bad_values(self):
@@ -115,7 +115,7 @@ class TestCharset(TempDir):
         self.assertEqual(config.resolve_charset("ascii"), "ascii")
         self.assertEqual(config.resolve_charset("unicode"), "unicode")
         self.assertIn(config.resolve_charset("auto"), ("ascii", "unicode"))
-        self.assertEqual(config.load_config(args(ascii=True)).charset_setting, "ascii")
+        self.assertEqual(config.load_config(args(ascii=True)).live.charset_setting, "ascii")
         with self.assertRaises(config.ConfigError):
             config.load_config(args(config=self.write("c.conf", "[truffle]\ncharset = emoji\n")))
 

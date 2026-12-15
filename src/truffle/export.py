@@ -8,8 +8,10 @@ import glob
 import os
 import time
 
+from . import EXPORT_PREFIX
+
 EXTRA_HEADERS = ["Ping", "Ping checked", "SSH last try", "SSH tried", "SSH reason"]
-PREFIX = "truffle-export-"
+PREFIX = EXPORT_PREFIX
 # Excel runs a cell that starts with one of these as a formula.  The CSV comes from the
 # IPAM and the ssh reason from a device's output, so neither is trusted (Warden).  "-" is
 # left alone: it is the usual "empty" in an inventory, and Excel shows "-x" as text.

@@ -14,6 +14,8 @@ import tempfile
 import threading
 import time
 
+from . import RUNTIME_PREFIX
+
 MAX_CLIENTS = 11
 # Seconds a ticket stays good.  A pane fetches its login at once, but nine cold Python
 # starts on a loaded jump host (truffle in a shared NFS folder) need more than a moment -
@@ -85,7 +87,7 @@ class Handover(object):
         self.switch_credentials = switch_credentials    # callable -> (user or None, password or None)
         self.server_credentials = server_credentials    # callable -> (user, password or None), or None
         self.local_credentials = local_credentials      # callable -> (user or None, password or None)
-        self.dir = tempfile.mkdtemp(prefix="truffle-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
+        self.dir = tempfile.mkdtemp(prefix=RUNTIME_PREFIX, dir=os.environ.get("XDG_RUNTIME_DIR") or None)
         self.path = os.path.join(self.dir, "handover.sock")
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old = os.umask(0o177)

@@ -40,8 +40,9 @@ SCREEN_POLL_MS = 250
 
 PING_CONFIRM = 200    # pinging more devices than this at once asks first (D50)
 
-# Ctrl-G: what you may want to flip mid-day - (key, label, Config attribute).  tmux and the
-# screen symbols are set in truffle.conf only (D50: nobody switched them for an hour).
+# Ctrl-G: what you may want to flip mid-day - (key, label, Runtime field).  Every one of
+# these is in cfg.live, so a tmux pane is told about it (Runtime.pane_args).  tmux itself
+# is set in truffle.conf only (D50: nobody switched it for an hour).
 TOGGLES = [("l", "Session log", "session_log"),
            ("d", "Debug log", "debug")]
 
@@ -63,7 +64,7 @@ class App(object):
 
     def __init__(self, scr, cfg):
         self.cfg = cfg
-        self.screen = Screen(scr, cfg.charset)
+        self.screen = Screen(scr, cfg.live.charset)
         self.screen.backdrop = lambda: self.draw(refresh=False)
         self.store = UserState(cfg.state_dir)
         self.results = self.store.load_results()          # the last check's results
@@ -794,7 +795,7 @@ class App(object):
         cfg = self.cfg
         rows = []
         for key, label, option in TOGGLES:
-            on = getattr(cfg, option)
+            on = getattr(cfg.live, option)
             extra = {"session_log": cfg.log_dir, "debug": cfg.debug_log}.get(option, "") if on else ""
             rows.append((key, label, "on" if on else "off", extra))
         rows += login_rows(held)
@@ -803,8 +804,9 @@ class App(object):
         return rows
 
     def toggle(self, option):
-        on = not getattr(self.cfg, option)
-        setattr(self.cfg, option, on)
+        live = self.cfg.live
+        on = not getattr(live, option)
+        setattr(live, option, on)
         label = next(label for _, label, o in TOGGLES if o == option)
         text, error = "%s %s" % (label, "on" if on else "off"), None
         if option == "session_log":

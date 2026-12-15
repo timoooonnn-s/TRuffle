@@ -8,12 +8,12 @@ import subprocess
 import sys
 import time
 
-from . import LAUNCHER
+from . import LAUNCHER, TMUX_OPTION, TMUX_PREFIX
 from .logs import log_header, session_log_path
 from .terminal import terminal_size
 
 MAX_PANES = 9
-SESSION_PREFIX = "truffle-"
+SESSION_PREFIX = TMUX_PREFIX
 TMUX_ERRORS = (RuntimeError, OSError, subprocess.SubprocessError)
 # Panes start in the tmux SERVER's environment; these decide where a pane reads and writes.
 PANE_ENV = ("HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMUX_TMPDIR",
@@ -82,8 +82,8 @@ def enter_session(session):
     return "" if code == 0 else "tmux attach ended with code %d" % code
 
 
-SYNC_OPTION = "@truffle-sync"            # session option: turn sync on once all panes are in
-READY_OPTION = "@truffle-in-"            # + pane number: that pane is logged in (or gave up)
+SYNC_OPTION = TMUX_OPTION + "sync"            # session option: turn sync on once all panes are in
+READY_OPTION = TMUX_OPTION + "in-"            # + pane number: that pane is logged in (or gave up)
 SYNC_KEY = "S"                           # Ctrl-b S toggles sync - bound only if it is free
 MOUSE_KEY = "m"                          # Ctrl-b m toggles the mouse - likewise
 
@@ -233,12 +233,7 @@ def pane_command(cfg, socket_path, ticket, host, name, console=None, login="radi
     argv += [sys.executable, LAUNCHER]
     if cfg.config_file:
         argv += ["--config", cfg.config_file]
-    if cfg.debug:
-        argv += ["--debug"]
-    if cfg.session_log:
-        argv += ["--log"]                # the pane starts its tmux recording itself
-    if cfg.charset == "ascii":
-        argv += ["--ascii"]              # what TRuffle shows now, Ctrl-G included
+    argv += cfg.live.pane_args()         # what is switched on right now, Ctrl-G included
     if console:
         argv += ["--pane-console", str(console[0]), console[1]]
         if console[2:] == ("local",):

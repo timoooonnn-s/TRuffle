@@ -9,7 +9,7 @@ import signal
 import sys
 import time
 
-from . import CREDIT, TITLE, VERSION
+from . import CREDIT, NAME, TITLE, VERSION
 from .config import ConfigError, load_config
 from .console import is_console_server
 from .credentials import minutes_text
@@ -94,7 +94,7 @@ def check(cfg):
         print("ssh results  : NOT RELIABLE - this system does not show TRuffle when ssh starts a\n"
               "               session, so every login would be recorded as failed")
     print("state dir    : %s" % cfg.state_dir)
-    print("session log  : %s" % (cfg.log_dir if cfg.session_log else "off"))
+    print("session log  : %s" % (cfg.log_dir if cfg.live.session_log else "off"))
     print("old logs     : %s" % keep_text(cfg))
     print("password     : %s" % ("in memory only; forgotten %s after you typed it, or when you quit "
                                  "(running sessions and panes are not touched)"
@@ -106,7 +106,7 @@ def check(cfg):
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(prog="truffle", description=TITLE + " - connect to your network devices over SSH.")
+    parser = argparse.ArgumentParser(prog=NAME, description=TITLE + " - connect to your network devices over SSH.")
     parser.add_argument("--data", metavar="CSV",
                         help="device list (default: 'data' in truffle.conf, else data.csv next to truffle)")
     parser.add_argument("--config", metavar="FILE", help="additional config file")
@@ -181,7 +181,8 @@ def main(argv=None):
     if args.pane:                                 # started by TRuffle inside a tmux pane
         # Only what TRuffle passed counts - not truffle.conf, which a Ctrl-G change in
         # TRuffle (log off, other symbols) does not touch.
-        cfg.session_log, cfg.charset_setting = args.log, "ascii" if args.ascii else "unicode"
+        cfg.live.session_log = args.log
+        cfg.live.charset_setting = "ascii" if args.ascii else "unicode"
         console = args.pane_console
         if console and not (console[0].isdigit() and console[1] in CONSOLE_MODES):
             print("truffle: --pane-console wants LINE and one of %s" % ", ".join(CONSOLE_MODES), file=sys.stderr)

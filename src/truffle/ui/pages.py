@@ -131,9 +131,9 @@ def log_lines(th, cfg, files):
             lines += [[], [(folder + os.sep, th.key)]]
         lines.append("    " + os.path.basename(path))
     lines += [[], [("Session logs ", th.hint), (cfg.log_dir, th.text),
-                   ("  (%s)" % ("on" if cfg.session_log else "off - Ctrl-G l"), th.hint)],
+                   ("  (%s)" % ("on" if cfg.live.session_log else "off - Ctrl-G l"), th.hint)],
               [("Debug log    ", th.hint), (cfg.debug_log, th.text),
-               ("  (%s)" % ("on" if cfg.debug else "off - Ctrl-G d"), th.hint)],
+               ("  (%s)" % ("on" if cfg.live.debug else "off - Ctrl-G d"), th.hint)],
               [("Old logs     ", th.hint), (keep_text(cfg), th.text)],
               [],
               "TRuffle prints this list with the full paths when it exits."]
