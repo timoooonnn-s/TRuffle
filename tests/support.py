@@ -107,6 +107,81 @@ class TempDir(unittest.TestCase):
         return path
 
 
+class FakeScr(object):
+    """A curses window that keeps what was written, so a dialog can be DRIVEN in a test -
+    keys in, text out - with no terminal.  The dialog windows do real arithmetic to decide
+    what goes where and what to give up on a short screen, and that arithmetic was never
+    covered: every bug in it was found by a user on their own screen."""
+
+    def __init__(self, height=24, width=100, keys=()):
+        self.h, self.w = height, width
+        self.keys = list(keys)
+        self.cells = [[" "] * width for _ in range(height)]
+        self.frames = []                 # the screen as text, one entry per refresh
+
+    # -- what curses gives a caller ------------------------------------------
+    def getmaxyx(self):
+        return self.h, self.w
+
+    def addstr(self, y, x, text, attr=0):
+        if not 0 <= y < self.h:
+            raise curses.error("off screen")
+        for i, ch in enumerate(text):
+            if not 0 <= x + i < self.w:
+                raise curses.error("off screen")
+            self.cells[y][x + i] = ch
+
+    def insstr(self, y, x, text, attr=0):
+        self.addstr(y, x, text, attr)
+
+    def chgat(self, *a, **kw):
+        pass
+
+    def clear(self):
+        self.cells = [[" "] * self.w for _ in range(self.h)]
+
+    def keypad(self, on):
+        pass
+
+    def timeout(self, ms):
+        pass
+
+    def refresh(self):
+        self.frames.append(self.lines())
+
+    def get_wch(self):
+        if not self.keys:
+            raise AssertionError("the dialog asked for a key and the test had none left")
+        key = self.keys.pop(0)
+        if key == "__NOINPUT__":
+            raise curses.error("no input")
+        return key
+
+    # -- what a test asks it -------------------------------------------------
+    def lines(self):
+        return [("".join(row)).rstrip() for row in self.cells]
+
+    def text(self):
+        return "\n".join(self.lines())
+
+    def frame(self, n=-1):
+        return self.frames[n]
+
+    def row_with(self, needle, frame=-1):
+        """The whole line a piece of text landed on, in one drawn frame."""
+        for line in self.frames[frame]:
+            if needle in line:
+                return line
+        return None
+
+
+def fake_screen(height=24, width=100, keys=(), theme=None):
+    """A real Screen drawing on a FakeScr, so dialogs run exactly as they do for real."""
+    from truffle.ui.screen import Screen
+    scr = FakeScr(height, width, keys)
+    return Screen(scr, "ascii", theme), scr
+
+
 class FakeWin(object):
     """Feeds a character stream to read_key the way curses would."""
 

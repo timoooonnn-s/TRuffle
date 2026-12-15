@@ -2,7 +2,6 @@
 Screen, reads keys until it is done and returns what was chosen - no TRuffle state."""
 
 import os
-import textwrap
 
 from ..config import valid_user
 from ..console import console_user, parse_console_lines
@@ -10,6 +9,7 @@ from ..credentials import minutes_text
 from ..inventory import DEVICE_LOGINS, clean
 from ..state import CONSOLE_MODES, SERVER_MODES, valid_group_name
 from .draw import fit, put, short_path
+from .form import Entry, Err, Form, Gap, Note, Pick, Shown, WIDE_VALUE_X, wrapped
 
 
 def edit_field(text, key, keep=None, limit=None):
@@ -27,16 +27,6 @@ def edit_field(text, key, keep=None, limit=None):
         return None
     added = "".join(c for c in added if keep is None or keep(c))
     return (text + added)[:limit] if limit else text + added
-
-
-def wrapped(text, width):
-    """A hint as the lines it needs.  These texts are sentences: a window WRAPS them and
-    grows for them instead of cutting the end off, which is what the save and console
-    windows did on any terminal under ~74 columns (user, 2026-11-18, on the local-account
-    line of a manually added host: "This looks cut off")."""
-    # break_on_hyphens: a device or account name (ber-core-ts1-a) must not be torn apart
-    # at its hyphens; a word longer than the window is still broken, never drawn over it.
-    return textwrap.wrap(text, max(10, width), break_on_hyphens=False) or [""]
 
 
 # The sentences the save and console windows print under their fields.  They live here,
@@ -87,55 +77,27 @@ def login_dialog(screen, user, local_for=None, error=None, server=None, local_se
     lifetime: password_lifetime in minutes, for the line that says how long it is kept."""
     entry = [user or "", ""]
     field = 1 if entry[0] else 0
-    scr, th, sym = screen.scr, screen.th, screen.sym
     which = ("Only the device - not the terminal server in front of it." if local_for
              else "Only the terminal server, not the device behind it." if local_server
              else "Your devices set to local, and consoles that take it." if local_device
              else "For the terminal server %s." % server if server else "")
+    title, subtitle = (("Local account", "device behind %s" % local_for) if local_for
+                       else ("Local account", "terminal server %s" % local_server) if local_server
+                       else ("Local account", local_device) if local_device
+                       else ("Login", "your RADIUS login") if server
+                       else ("Login", "asked once per session"))
+    form = Form(screen, title, subtitle)
+    keys = (("Enter", "OK"), ("Tab", "next field"), ("ESC", "cancel"))
     while True:
-        bw = min(66, scr.getmaxyx()[1] - 6)
-        # The hints are WRAPPED to the window and the window grows for them.  They used to
-        # be cut off mid-word on every screen, however wide (user: "the message from the
-        # local account doesn\'t fit on my macbook\'s screen, the scalability fails").
-        hints = [line for hint in login_hints(lifetime, local_for, which)
-                 for line in (textwrap.wrap(hint, max(10, bw - 6)) or [""])]
-        while hints and 11 + len(hints) > scr.getmaxyx()[0]:
-            hints.pop()          # a short screen keeps the fields and the keys, not the last hint
-        bh = 11 + len(hints)
-        if local_for:
-            y0, x0 = screen.draw_window("Local account", "device behind %s" % local_for, bh, bw)
-        elif local_server:
-            y0, x0 = screen.draw_window("Local account", "terminal server %s" % local_server, bh, bw)
-        elif local_device:
-            y0, x0 = screen.draw_window("Local account", local_device, bh, bw)
-        elif server:
-            y0, x0 = screen.draw_window("Login", "your RADIUS login", bh, bw)
-        else:
-            y0, x0 = screen.draw_window("Login", "asked once per session", bh, bw)
-        fw = max(6, bw - 18)
-        values = [entry[0], sym["mask"] * len(entry[1])]
-        for i, label in enumerate(("Username", "Password")):
-            y = y0 + 2 + i * 2
-            active = field == i
-            put(scr, y, x0 + 3, label, th.win_label if active else th.win)
-            shown = values[i][-(fw - 2):]
-            put(scr, y, x0 + 14, " " + shown.ljust(fw - 1), th.field if active else th.field_idle)
-            if active:
-                put(scr, y, x0 + 15 + len(shown), " ", th.cursor)
-        if error:
-            for i, line in enumerate(textwrap.wrap(sym["dot"] + " " + error, bw - 6, subsequent_indent="  ")[:2]):
-                put(scr, y0 + 6 + i, x0 + 3, line, th.win_err)
-        for i, line in enumerate(hints):
-            put(scr, y0 + 8 + i, x0 + 3, line, th.win_hint)
-        screen.draw_keys(y0 + bh - 2, x0 + 3, (("Enter", "OK"), ("Tab", "next field"), ("ESC", "cancel")),
-                         right=x0 + bw - 2)
-        scr.refresh()
-
+        rows = [Entry("Username", entry[0]), Entry("Password", entry[1], mask=True),
+                Err(error), Gap()]
+        rows += [Note(hint) for hint in login_hints(lifetime, local_for, which)]
+        form.draw(rows, field, keys)
         key = screen.read_key(-1)
         if key == "ESC":
             return None
         if key in ("TAB", "BTAB", "UP", "DOWN"):
-            field = 1 - field
+            field = form.move(key, rows, field)
         elif key == "ENTER":
             if field == 0:
                 field = 1
@@ -156,169 +118,112 @@ def save_dialog(screen, address, name, login, user, saved=False, error=None, is_
     server has no login line - the console window asks who logs in there.  Returns
     (name, login, user or None), "forget", or None on ESC."""
     li = DEVICE_LOGINS.index(login) if login in DEVICE_LOGINS else 0
-    field = 0                            # 0 name, 1 login, 2 user (manual only)
-    entry = [name, user or ""]
-    scr, th, sym = screen.scr, screen.th, screen.sym
+    entry = {"name": name, "user": user or ""}
+    field = 1                                  # the Name row
+    form = Form(screen, "Device" if saved else "Save device", "your own list")
     while True:
-        console = is_console(clean(entry[0]))
+        console = is_console(clean(entry["name"]))
         login = "radius" if console else DEVICE_LOGINS[li]
         manual = login == "manual"
-        bw = min(66, scr.getmaxyx()[1] - 6)
-        # The line under Login is a whole sentence, so it is wrapped to the window and the
-        # window grows for it; only a screen too SHORT to grow falls back to a marked cut.
-        what = SAVE_CONSOLE_TEXT if console else SAVE_LOGIN_TEXT[login]
-        note = SAVE_NOTE
-        hints, foot = wrapped(what, bw - 18), wrapped(note, bw - 6)
-        if 15 + (len(hints) - 1) + (len(foot) - 1) > scr.getmaxyx()[0]:
-            foot = [fit(note, max(0, bw - 6), sym["more"]).rstrip()]
-        if 15 + (len(hints) - 1) > scr.getmaxyx()[0]:
-            hints = [fit(what, max(0, bw - 18), sym["more"]).rstrip()]
-        hs = len(hints) - 1
-        bh = 15 + hs + len(foot) - 1
-        y0, x0 = screen.draw_window("Device" if saved else "Save device", "your own list", bh, bw)
-        fw = max(6, bw - 18)
-        put(scr, y0 + 2, x0 + 3, "Address", th.win)
-        put(scr, y0 + 2, x0 + 15, address[:fw], th.win_label)
-        for i, (label, y) in enumerate((("Name", 4), ("User", 8 + hs))):
-            if i and not manual:
-                continue
-            active = field == i * 2
-            put(scr, y0 + y, x0 + 3, label, th.win_label if active else th.win)
-            shown = entry[i][-(fw - 2):]
-            put(scr, y0 + y, x0 + 14, " " + shown.ljust(fw - 1), th.field if active else th.field_idle)
-            if active:
-                put(scr, y0 + y, x0 + 15 + len(shown), " ", th.cursor)
-        if console:
-            put(scr, y0 + 6, x0 + 3, "Login", th.win)
-            hy = y0 + 6
-        else:
-            put(scr, y0 + 6, x0 + 3, "Login", th.win_label if field == 1 else th.win)
-            put(scr, y0 + 6, x0 + 14, " %s %s %s" % (sym["lt"], login.ljust(6), sym["gt"]),
-                th.field if field == 1 else th.field_idle)
-            hy = y0 + 7
-        for i, line in enumerate(hints):
-            put(scr, hy + i, x0 + 15, line, th.win_hint)
-        if error:
-            put(scr, y0 + 10 + hs, x0 + 3, fit(sym["dot"] + " " + error, max(0, bw - 6), sym["more"]).rstrip(),
-                th.win_err)
-        for i, line in enumerate(foot):
-            put(scr, y0 + 11 + hs + i, x0 + 3, line, th.win_hint)
-        keys = [("Enter", "save")] + ([] if console else [("Tab", "next"), (sym["lr"], "login")])
-        screen.draw_keys(y0 + bh - 2, x0 + 3, keys + ([("^D", "forget")] if saved else []) + [("ESC", "cancel")],
-                         right=x0 + bw - 2)
-        scr.refresh()
+        name_row = Entry("Name", entry["name"], limit=64)
+        login_row = Pick("Login", login, focus=not console,
+                         hint=SAVE_CONSOLE_TEXT if console else SAVE_LOGIN_TEXT[login])
+        user_row = Entry("User", entry["user"], limit=64) if manual else None
+        rows = [Shown("Address", address), name_row, login_row]
+        rows += ([user_row] if user_row else []) + [Err(error), Gap(), Note(SAVE_NOTE)]
+        if not rows[field].focus:              # the row it was on is not there this frame
+            field = 1
+        keys = [("Enter", "save")] + ([] if console else [("Tab", "next"), (screen.sym["lr"], "login")])
+        keys += ([("^D", "forget")] if saved else []) + [("ESC", "cancel")]
+        form.draw(rows, field, keys)
 
         key = screen.read_key(-1)
         if key == "ESC":
             return None
         if key == "CTRL_D" and saved:
             return "forget"
-        if key in ("LEFT", "RIGHT") and field == 1:
+        if key in ("LEFT", "RIGHT") and rows[field] is login_row:
             li = (li + (-1 if key == "LEFT" else 1)) % len(DEVICE_LOGINS)
-        elif key in ("TAB", "DOWN", "BTAB", "UP"):
-            field = 0 if console else (field + (-1 if key in ("BTAB", "UP") else 1)) % (3 if manual else 2)
+        elif key in ("TAB", "BTAB", "UP", "DOWN"):
+            field = form.move(key, rows, field)
         elif key == "ENTER":
-            if not clean(entry[0]):
-                error, field = "Please enter a name.", 0
-            elif manual and not valid_user(entry[1]):
-                error, field = "Please enter the user ssh logs in as.", 2
+            if not clean(entry["name"]):
+                error, field = "Please enter a name.", rows.index(name_row)
+            elif manual and not valid_user(entry["user"]):
+                error, field = "Please enter the user ssh logs in as.", rows.index(user_row)
             else:
-                return clean(entry[0]), login, entry[1] if manual else None
+                return clean(entry["name"]), login, entry["user"] if manual else None
         else:
             # typing on the login row goes to the name, like on the console window's (D54)
-            edited = edit_field(entry[field // 2 if field != 1 else 0], key, limit=64)
+            on_user = rows[field] is user_row
+            which = "user" if on_user else "name"
+            edited = edit_field(entry[which], key, limit=64)
             if edited is not None:
-                field = field if field != 1 else 0
-                entry[field // 2], error = edited, None
+                field = field if on_user else rows.index(name_row)
+                entry[which], error = edited, None
 
 
 def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, server_mode="radius",
                    server_user=None):
-    """Lines and both logins for one or more terminal servers (D51, D54).  servers: [(name,
-    lines text)]; others: marked devices that get an ssh pane next to them.  Up / Down / Tab
-    move between the lines, the terminal-server login and the device login; Left / Right
-    change the login in focus (on a line: the device login, as before D54); digits type
-    the lines ("3 7 12", "3-5").  Returns ([[line, ...] per server], mode, server_mode)
+    """Which line of each terminal server, and the two logins - the server's own (D54) and
+    the device behind the line (D47).  servers: [(name, lines typed last time), ...].  Up /
+    Down / Tab move, Left / Right change the login in focus (on a line: the device login,
+    as before D54); digits type the lines ("3 7 12", "3-5").  An empty line field means
+    the server's own command line.  Returns ([[line, ...] per server], mode, server_mode)
     or None on ESC."""
     texts = [text for _, text in servers]
     mi = CONSOLE_MODES.index(mode) if mode in CONSOLE_MODES else 0
     si = SERVER_MODES.index(server_mode) if server_mode in SERVER_MODES else 0
-    field = lines_field = 0              # 0..n-1 a server's lines, n the server login, n+1 the device's
-    error = None
-    scr, th, sym = screen.scr, screen.th, screen.sym
     n, many = len(servers), len(servers) > 1
+    field = lines_field = 0
+    error = None
+    form = Form(screen, "Consoles" if many else "Console",
+                "%d terminal servers" % n if many else servers[0][0], width=74)
+    keys = (("Enter", "connect"), ("Tab", "next"), (screen.sym["lr"], "login"), ("ESC", "cancel"))
     while True:
         mode, server_mode = CONSOLE_MODES[mi], SERVER_MODES[si]
-        bw = min(74, scr.getmaxyx()[1] - 6)
-        parsed = [parse_console_lines(cfg, t)[0] for t in texts]      # [] = the server itself
+        parsed = [parse_console_lines(cfg, text)[0] for text in texts]      # [] = the server itself
         first = next((ls[0] for ls in parsed if ls), None)
         ts_user = user if server_mode == "radius" else server_user
-        # The three sentences under the fields, wrapped to the window, which grows for them
-        # (they were cut off on any terminal under 80 columns).
         who = (console_user(cfg, ts_user, first) if ts_user and first else
                "%s:<port>" % ts_user if ts_user else "")
-        server_what = server_login_text(server_mode, who, sym["sep"])
-        device_what = device_login_text(mode, user, local_user)
         panes = sum(len(ls) for ls in parsed if ls) + others
         if error:
-            info_text, attr = sym["dot"] + " " + error, th.win_err
+            info = Err(error)
         elif panes > 1:
-            info_text, attr = "%d tmux panes%s, the same two logins for all consoles" % (
-                panes, " (%d of them ssh)" % others if others else ""), th.win_hint
+            info = Note("%d tmux panes%s, the same two logins for all consoles"
+                        % (panes, " (%d of them ssh)" % others if others else ""))
         elif not any(parsed):
-            info_text, attr = "No line: ssh to the terminal server's own CLI. A line is its port: 12 -> %d" % (
-                cfg.console_port_base + 12), th.win_hint
+            info = Note("No line: ssh to the terminal server's own CLI. A line is its port: 12 -> %d"
+                        % (cfg.console_port_base + 12))
         else:
-            info_text, attr = "Line = the port on the terminal server: 12 -> %d. Several: 3 7 12" % (
-                cfg.console_port_base + 12), th.win_hint
-        blocks = [wrapped(server_what, bw - 24), wrapped(device_what, bw - 24), wrapped(info_text, bw - 6)]
-        if 13 + n + sum(len(b) - 1 for b in blocks) > scr.getmaxyx()[0]:
-            blocks = [[fit(t, max(0, bw - w), sym["more"]).rstrip()]        # too short to grow: mark the cut
-                      for t, w in ((server_what, 24), (device_what, 24), (info_text, 6))]
-        server_hint, device_hint, info = blocks
-        sh, dh = len(server_hint) - 1, len(device_hint) - 1
-        bh = 13 + n + sh + dh + len(info) - 1
-        title = "Consoles" if many else "Console"
-        y0, x0 = screen.draw_window(title, "%d terminal servers" % n if many else servers[0][0], bh, bw)
-        for i, (name, _) in enumerate(servers):
-            y = y0 + 2 + i
-            put(scr, y, x0 + 3, fit(name if many else "Lines", 17).rstrip(), th.win_label if i == field else th.win)
-            put(scr, y, x0 + 21, " " + texts[i][-22:].ljust(23), th.field if i == field else th.field_idle)
-            if i == field:
-                put(scr, y, x0 + 22 + len(texts[i][-22:]), " ", th.cursor)
-            if parsed[i] and len(parsed[i]) > 1:
-                put(scr, y, x0 + 46, ("%d panes" % len(parsed[i]))[:bw - 49], th.win_hint)
+            info = Note("Line = the port on the terminal server: 12 -> %d. Several: 3 7 12"
+                        % (cfg.console_port_base + 12))
+        rows = [Entry(name if many else "Lines", texts[i], value_x=WIDE_VALUE_X, field_width=23,
+                      limit=40, keep=lambda c: c.isdigit() or c in " ,-",
+                      extra="%d panes" % len(parsed[i]) if parsed[i] and len(parsed[i]) > 1 else "")
+                for i, (name, _) in enumerate(servers)]
         # The two logins, in the order they happen (D47); the terminal server's is a choice
         # since D54 - lab terminal servers have a local account instead of RADIUS.
-        y = y0 + 3 + n
-        put(scr, y, x0 + 3, "Terminal server", th.win_label if field == n else th.win)
-        put(scr, y, x0 + 21, "%s %s %s" % (sym["lt"], server_mode.ljust(6), sym["gt"]),
-            th.field if field == n else th.field_idle)
-        for i, line in enumerate(server_hint):
-            put(scr, y + 1 + i, x0 + 21, line, th.win_hint)
-        put(scr, y + 2 + sh, x0 + 3, "Device login", th.win_label if field == n + 1 else th.win)
-        put(scr, y + 2 + sh, x0 + 21, "%s %s %s" % (sym["lt"], mode.ljust(6), sym["gt"]),
-            th.field if field != n else th.field_idle)
-        for i, line in enumerate(device_hint):
-            put(scr, y + 3 + sh + i, x0 + 21, line, th.win_hint)
-        for i, line in enumerate(info):
-            put(scr, y + 5 + sh + dh + i, x0 + 3, line, attr)
-        screen.draw_keys(y + 7 + sh + dh + len(info) - 1, x0 + 3,
-                         (("Enter", "connect"), ("Tab", "next"),
-                          (sym["lr"], "login"), ("ESC", "cancel")), right=x0 + bw - 2)
-        scr.refresh()
+        rows += [Gap(),
+                 Pick("Terminal server", server_mode, value_x=WIDE_VALUE_X,
+                      hint=server_login_text(server_mode, who, screen.sym["sep"])),
+                 Pick("Device login", mode, value_x=WIDE_VALUE_X,
+                      hint=device_login_text(mode, user, local_user)),
+                 Gap(), info]
+        form.draw(rows, field, keys)
 
         key = screen.read_key(-1)
         if key == "ESC":
             return None
         if key in ("LEFT", "RIGHT"):
             step = -1 if key == "LEFT" else 1
-            if field == n:
+            if rows[field].label == "Terminal server":
                 si = (si + step) % len(SERVER_MODES)
             else:
                 mi = (mi + step) % len(CONSOLE_MODES)
         elif key in ("TAB", "DOWN", "BTAB", "UP"):
-            field = (field + (-1 if key in ("BTAB", "UP") else 1)) % (n + 2)
+            field = form.move(key, rows, field)
             if field < n:
                 lines_field = field
         elif key == "ENTER":
@@ -450,32 +355,15 @@ def saved_picker(screen, rows, at=0):
 def group_dialog(screen, devices, name="", existing=(), error=None):
     """Save the marked devices as a group (^P): ask its name.  devices: their names
     in pane order; existing: the groups you have.  Returns the name, or None on ESC."""
-    scr, th, sym = screen.scr, screen.th, screen.sym
+    form = Form(screen, "Save group", "%d devices, in this pane order" % len(devices))
     while True:
-        bw = min(66, scr.getmaxyx()[1] - 6)
-        listed = wrapped(", ".join(devices), bw - 6)[:3]
-        yours = wrapped("Yours: " + ", ".join(existing), bw - 6)[:2] if existing else []
-        note = wrapped(GROUP_NOTE, bw - 6)
-        bh = 9 + len(listed) + len(yours) + len(note)
-        y0, x0 = screen.draw_window("Save group", "%d devices, in this pane order" % len(devices), bh, bw)
-        y = y0 + 2
-        for line in listed:
-            put(scr, y, x0 + 3, line, th.win_hint)
-            y += 1
-        y += 1
-        fw = max(6, bw - 18)
-        put(scr, y, x0 + 3, "Name", th.win_label)
-        put(scr, y, x0 + 14, " @" + name[-(fw - 3):].ljust(fw - 2), th.field)
-        put(scr, y, x0 + 16 + len(name[-(fw - 3):]), " ", th.cursor)
-        y += 1
-        if error:
-            put(scr, y, x0 + 3, fit(sym["dot"] + " " + error, max(0, bw - 6), sym["more"]).rstrip(), th.win_err)
-        y += 1
-        for line in yours + note:
-            put(scr, y, x0 + 3, line, th.win_hint)
-            y += 1
-        screen.draw_keys(y0 + bh - 2, x0 + 3, (("Enter", "save"), ("ESC", "cancel")), right=x0 + bw - 2)
-        scr.refresh()
+        rows = [Note(", ".join(devices)), Gap(),
+                Entry("Name", name, prefix="@", limit=32, keep=valid_group_name),
+                Err(error), Gap()]
+        if existing:
+            rows.append(Note("Yours: " + ", ".join(existing)))
+        rows.append(Note(GROUP_NOTE))
+        form.draw(rows, 2, (("Enter", "save"), ("ESC", "cancel")))
         key = screen.read_key(-1)
         if key == "ESC":
             return None
@@ -485,6 +373,6 @@ def group_dialog(screen, devices, name="", existing=(), error=None):
             else:
                 return name
         else:
-            edited = edit_field(name, key, keep=lambda c: valid_group_name(c), limit=32)
+            edited = edit_field(name, key, keep=valid_group_name, limit=32)
             if edited is not None:
                 name, error = edited, None

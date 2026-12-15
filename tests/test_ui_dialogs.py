@@ -1,0 +1,225 @@
+"""The dialog windows, driven for real: keys in, text out, on a fake curses screen.
+
+These windows do the arithmetic that decides what goes where and what to give up when the
+terminal is short, and none of it was covered - every bug in it was found by a user on
+their own screen.  They are also where the password is typed, so what reaches the screen
+matters as much as what the function returns.
+"""
+
+import curses
+import unittest
+
+from support import args, fake_screen
+
+from truffle import config
+from truffle.ui import dialogs, form
+
+ESC = ["\x1b", "__NOINPUT__"]
+ENTER = ["\r"]
+TAB = ["\t"]
+
+
+def typing(text):
+    return list(text)
+
+
+class DialogTest(unittest.TestCase):
+
+    def screen(self, keys, height=24, width=100):
+        screen, scr = fake_screen(height, width, keys)
+        self.scr = scr
+        return screen
+
+
+class TestLoginDialog(DialogTest):
+
+    def test_escape_gives_nothing_back(self):
+        self.assertIsNone(dialogs.login_dialog(self.screen(ESC), "timmy"))
+
+    def test_a_username_and_a_password_come_back(self):
+        keys = typing("secret") + ENTER
+        self.assertEqual(dialogs.login_dialog(self.screen(keys), "timmy"), ("timmy", "secret"))
+
+    def test_an_empty_password_comes_back_as_none_so_ssh_asks(self):
+        self.assertEqual(dialogs.login_dialog(self.screen(ENTER), "timmy"), ("timmy", None))
+
+    def test_the_username_is_typed_first_when_there_is_none(self):
+        keys = typing("ruffy") + ENTER + typing("pw") + ENTER
+        self.assertEqual(dialogs.login_dialog(self.screen(keys), ""), ("ruffy", "pw"))
+
+    def test_a_username_that_cannot_be_used_is_refused_on_the_window(self):
+        keys = ENTER + typing("bad user") + ENTER + ESC
+        self.assertIsNone(dialogs.login_dialog(self.screen(keys), ""))
+        self.assertIn("valid username", self.scr.text())
+
+    def test_the_password_never_reaches_the_screen(self):
+        """The window shows one mask character per letter and nothing else.  Checked here
+        rather than read off the code, because this is the one thing in TRuffle that must
+        not be got wrong by a refactor of the drawing."""
+        keys = typing("hunter2") + ENTER
+        dialogs.login_dialog(self.screen(keys), "timmy")
+        for frame in self.scr.frames:
+            text = "\n".join(frame)
+            for secret in ("hunter2", "hunter", "unter2"):
+                self.assertNotIn(secret, text)
+        last = self.scr.frames[-1]
+        self.assertTrue(any("*******" in line for line in last),
+                        "no masked password row:\n%s" % "\n".join(last))
+
+    def test_the_window_says_what_the_login_is_for(self):
+        dialogs.login_dialog(self.screen(ESC), "timmy", server="ab-12-ts1-01")
+        self.assertIn("ab-12-ts1-01", self.scr.text())
+        dialogs.login_dialog(self.screen(ESC), "timmy", local_for="ab-12-ts1-01")
+        self.assertIn("Local account", self.scr.text())
+
+    def test_a_short_screen_keeps_the_fields_and_the_keys(self):
+        """A window you cannot finish is worse than one you cannot fully read: the
+        sentences give up their lines, the fields and the key row never do."""
+        for height in (24, 16, 12, 10, 8):
+            dialogs.login_dialog(self.screen(ESC, height=height), "timmy", lifetime=600)
+            text = self.scr.text()
+            self.assertIn("Username", text, "height %d" % height)
+            self.assertIn("Password", text, "height %d" % height)
+            self.assertIn("cancel", text, "height %d" % height)
+
+    def test_a_narrow_screen_does_not_lose_the_fields_either(self):
+        for width in (100, 74, 66, 50, 40):
+            dialogs.login_dialog(self.screen(ESC, width=width), "timmy", lifetime=600)
+            self.assertIn("Username", self.scr.text(), "width %d" % width)
+
+
+class TestSaveDialog(DialogTest):
+
+    def save(self, keys, **kw):
+        kw.setdefault("address", "10.0.0.9")
+        kw.setdefault("name", "sw9")
+        kw.setdefault("login", "radius")
+        kw.setdefault("user", None)
+        return dialogs.save_dialog(self.screen(keys), kw.pop("address"), kw.pop("name"),
+                                   kw.pop("login"), kw.pop("user"), **kw)
+
+    def test_a_name_and_a_login_come_back(self):
+        self.assertEqual(self.save(ENTER), ("sw9", "radius", None))
+
+    def test_escape_gives_nothing_back(self):
+        self.assertIsNone(self.save(ESC))
+
+    def test_the_login_is_changed_with_the_arrows(self):
+        # curses hands arrow keys over as key CODES, not characters.
+        self.assertEqual(self.save(TAB + [curses.KEY_RIGHT] + ENTER, login="radius")[1],
+                         "local")                      # radius -> the next login along
+
+    def test_a_name_is_required(self):
+        keys = ENTER + typing("x") + ENTER
+        self.assertEqual(self.save(keys, name="")[0], "x")
+
+    def test_forget_only_when_it_is_already_saved(self):
+        self.assertEqual(self.save(["\x04"], saved=True), "forget")
+        self.assertIsNone(self.save(["\x04"] + ESC, saved=False))
+
+    def test_a_terminal_server_has_no_login_row(self):
+        """The console window asks who logs in there, so the row would be a lie."""
+        self.save(ENTER, name="ab-12-ts1-01", is_console=lambda n: True)
+        self.assertIn("terminal server", self.scr.text())
+
+    def test_the_address_is_shown_and_cannot_be_typed_over(self):
+        self.save(typing("zzz") + ENTER)
+        self.assertIn("10.0.0.9", self.scr.text())
+
+
+class TestConsoleDialog(DialogTest):
+
+    def console(self, keys, servers=(("ab-12-ts1-01", ""),), **kw):
+        cfg = config.load_config(args())
+        return dialogs.console_dialog(self.screen(keys), cfg, list(servers),
+                                      kw.pop("mode", "radius"), "timmy", None, **kw)
+
+    def test_a_line_comes_back(self):
+        got = self.console(typing("12") + ENTER)
+        self.assertEqual(got[0], [[12]])
+
+    def test_no_line_means_the_server_itself(self):
+        got = self.console(ENTER)
+        self.assertEqual(got[0], [[]])
+        self.assertIn("own CLI", self.scr.text())
+
+    def test_nonsense_is_refused_on_the_window(self):
+        got = self.console(typing("-") + ENTER + ESC)
+        self.assertIsNone(got)
+        self.assertIn("not a line number", self.scr.text())
+
+    def test_several_servers_each_get_a_row(self):
+        self.console(ESC, servers=(("ab-12-ts1-01", "3"), ("ab-12-ts2-01", "7")))
+        text = self.scr.text()
+        self.assertIn("ab-12-ts1-01", text)
+        self.assertIn("ab-12-ts2-01", text)
+
+
+class TestGroupDialog(DialogTest):
+
+    def test_a_name_comes_back(self):
+        self.assertEqual(dialogs.group_dialog(self.screen(typing("core") + ENTER),
+                                              ["sw1", "sw2"]), "core")
+
+    def test_an_empty_name_is_refused(self):
+        self.assertIsNone(dialogs.group_dialog(self.screen(ENTER + ESC), ["sw1"]))
+        self.assertIn("Letters, digits", self.scr.text())
+
+    def test_the_devices_it_will_hold_are_listed(self):
+        dialogs.group_dialog(self.screen(ESC), ["sw1", "sw2", "sw3"])
+        self.assertIn("sw1, sw2, sw3", self.scr.text())
+
+
+class TestFormLayout(unittest.TestCase):
+    """The arithmetic on its own."""
+
+    def form(self, height=24, width=100):
+        screen, scr = fake_screen(height, width)
+        return form.Form(screen, "T", "s"), scr
+
+    def test_a_window_grows_for_its_sentences(self):
+        f, _ = self.form()
+        short = f.heights([form.Entry("A", "")])[0]
+        tall = f.heights([form.Entry("A", ""), form.Note("x " * 60)])[0]
+        self.assertGreater(tall, short)
+
+    def test_sentences_give_up_their_lines_from_the_bottom_up(self):
+        f, _ = self.form(height=12)
+        rows = [form.Entry("A", ""), form.Note("x " * 80), form.Note("y " * 80)]
+        _, keep = f.heights(rows)
+        self.assertEqual(keep[0], 1)                       # the field keeps its line
+        self.assertGreaterEqual(keep[1], keep[2])          # the last one gave up first
+
+    def test_no_row_is_ever_given_up_entirely(self):
+        f, _ = self.form(height=8)
+        rows = [form.Entry("A", ""), form.Entry("B", ""), form.Note("x " * 90), form.Note("y " * 90)]
+        _, keep = f.heights(rows)
+        self.assertTrue(all(n >= 1 for n in keep), keep)
+
+    def test_a_window_never_asks_for_more_rows_than_the_screen_has(self):
+        for height in range(7, 30):
+            f, _ = self.form(height=height)
+            rows = [form.Entry("A", ""), form.Note("x " * 120), form.Note("y " * 120)]
+            self.assertLessEqual(f.heights(rows)[0], height, "height %d" % height)
+
+    def test_a_cut_sentence_says_that_it_was_cut(self):
+        self.assertEqual(form.cut_to(["one", "two", "three"], 2, "..."), ["one", "two ..."])
+        self.assertEqual(form.cut_to(["one"], 5, "..."), ["one"])
+
+    def test_tab_skips_a_row_it_cannot_land_on(self):
+        f, _ = self.form()
+        rows = [form.Shown("Address", "x"), form.Entry("Name", ""), form.Note("n"),
+                form.Pick("Login", "radius")]
+        self.assertEqual(f.move("TAB", rows, 1), 3)
+        self.assertEqual(f.move("TAB", rows, 3), 1)        # wraps back past the note
+        self.assertEqual(f.move("BTAB", rows, 1), 3)
+        self.assertEqual(f.move("ENTER", rows, 1), 1)      # not a move at all
+
+    def test_a_row_nobody_can_land_on_is_skipped_too(self):
+        f, _ = self.form()
+        rows = [form.Entry("Name", ""), form.Pick("Login", "radius", focus=False)]
+        self.assertEqual(f.move("TAB", rows, 0), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
