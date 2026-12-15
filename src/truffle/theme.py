@@ -1,0 +1,372 @@
+"""Themes: a name, three symbols and thirteen colours -> every colour the screen, the
+dialog windows, the tmux sessions and the ssh highlighting use.
+
+Writing a theme is meant to be a two-minute job, so a theme file names ROLES - what a
+colour is FOR - and everything else is worked out from them (colour.py):
+
+    brand   the program name, headings, keys      ok     ping up, ssh ok
+    accent  a second accent                       bad    ping down, ssh failed, errors
+    text    normal text                           warn   a check still running
+    dim     hints, ages, anything quiet           panel  a dialog window  (fg bg)
+    line    rules and frames                      field  an input field   (fg bg)
+    select  the selected row  (fg bg)             mark   a marked device
+                                                  match  letters the search matched
+
+Thirteen lines and the theme is done: the forty-odd names the UI actually draws with - the
+selected-row variant of every one of them, the window colours, the banner gradient - are
+derived, and so are the 8-colour and the no-colour versions.  The old palette was a table
+of 51 entries written out twice, once for 256 colours and once for 8, which is the reason
+there was only ever one theme.
+
+Anything derived can still be overridden by name in an [overrides] section, so a theme is
+never stuck with a blend it does not like.
+
+The default theme is built in, so a missing or broken theme file never stops the program:
+whatever it lacks or gets wrong falls back to this one, with a message saying what."""
+
+import configparser
+import os
+import re
+
+from . import THEME_DIR as _THEME_DIR
+from .colour import DEFAULT, basic, mix, readable, shade
+
+# A theme names these, and nothing else is required.  (fg, bg, flags); bg DEFAULT = the
+# terminal's own, which is what makes a theme work on a light and a dark terminal alike.
+ROLES = ("brand", "accent", "text", "dim", "line", "select",
+         "mark", "match", "ok", "bad", "warn", "panel", "field")
+# The roles that carry a background: a theme must give both numbers for these.
+BACKED = ("select", "panel", "field")
+FLAG_LETTERS = "bdur"                   # bold, dim, underline, reverse
+SYMBOLS = ("rule", "marker", "prompt")  # the three a theme may change
+NAME_RE = re.compile(r"^[a-z0-9_-]+$")
+
+# The built-in theme - the original TRuffle palette, as roles.  Navy 18, Truffle Blue 25,
+# Signal Blue 26, Steel 67, Sky 111, Mist 189 (STYLE.md).
+BUILTIN = {
+    "key": "truffle",
+    "look": {"name": "Truffle Blue", "order": "1", "about": "navy and sky - the original",
+             "rule": "─", "marker": "▌", "prompt": "›"},
+    "colours": {
+        "brand":  (111, DEFAULT, "b"),
+        "accent": (26, DEFAULT, ""),
+        "text":   (DEFAULT, DEFAULT, ""),
+        "dim":    (67, DEFAULT, ""),
+        "line":   (25, DEFAULT, ""),
+        "select": (231, 25, "b"),
+        "mark":   (120, DEFAULT, "b"),
+        "match":  (111, DEFAULT, "bu"),
+        "ok":     (78, DEFAULT, "b"),
+        "bad":    (203, DEFAULT, "b"),
+        "warn":   (179, DEFAULT, ""),
+        "panel":  (189, 60, ""),      # 67 was the old palette's: 2.7:1 is too thin for body text
+        "field":  (18, 189, ""),
+    },
+}
+
+# Where the derived rule is not what the name means.  Only these few: everything else
+# follows from its role.  (In no-colour terminals a background becomes reverse video -
+# but then a field and an idle field would look the same, so the idle one is underlined.)
+MONO = {"field_idle": "u", "backdrop": "d", "age": "d", "hint": "d", "placeholder": "d",
+        "info": "d", "brand_sub": "d"}
+
+
+class ThemeError(Exception):
+    pass
+
+
+def parse_colour(text, want_bg=False):
+    """'111', '231 25', '231 25 b' -> (fg, bg, flags).  '-' is the terminal's own colour."""
+    parts = text.split()
+    if not 1 <= len(parts) <= 3:
+        raise ThemeError("expected  <fg> [bg] [flags]")
+    flags = parts[2] if len(parts) == 3 else ""
+    if set(flags) - set(FLAG_LETTERS):
+        raise ThemeError("flags are %s (bold, dim, underline, reverse)" % ", ".join(FLAG_LETTERS))
+    numbers = []
+    for part in parts[:2]:
+        if part == "-":
+            numbers.append(DEFAULT)
+            continue
+        if not part.lstrip("-").isdigit() or not -1 <= int(part) <= 255:
+            raise ThemeError("'%s' is not a colour: 0-255, or - for the terminal's own" % part)
+        numbers.append(int(part))
+    fg = numbers[0]
+    bg = numbers[1] if len(numbers) == 2 else DEFAULT
+    if want_bg and len(numbers) < 2:
+        raise ThemeError("needs a background too: <fg> <bg>")
+    return fg, bg, flags
+
+
+def with_flags(spec, flags):
+    """The same colour with exactly these flags."""
+    return (spec[0], spec[1], flags)
+
+
+def add_flags(spec, flags):
+    return (spec[0], spec[1], "".join(sorted(set(spec[2]) | set(flags))))
+
+
+def derive(roles):
+    """The thirteen roles -> every name the UI draws with.  A colour that ends up on a
+    background it was not chosen for is checked for contrast and moved away from it if it
+    cannot be read (colour.readable): a theme names a `match` colour once, and it has to
+    work both on the terminal's own background and on the selected row."""
+    brand, accent, text, dim = (roles[n] for n in ("brand", "accent", "text", "dim"))
+    line, select, mark, match = (roles[n] for n in ("line", "select", "mark", "match"))
+    ok, bad, warn, panel, field = (roles[n] for n in ("ok", "bad", "warn", "panel", "field"))
+    sel_bg, panel_bg = select[1], panel[1]
+
+    def on(spec, bg, flags=None):
+        """`spec`'s colour put on `bg`, still readable."""
+        return fg_on(spec[0], bg, spec[2] if flags is None else flags)
+
+    def fg_on(fg, bg, flags=""):
+        """One colour put on `bg`, still readable."""
+        return (readable(fg, bg), bg, flags)
+
+    def panel_fg():
+        """What a dialog's titles, labels and keys are drawn in: the BRAND colour on the
+        panel, not a brighter version of the panel's own text.
+
+        Brightening was the obvious thing and it does not work: a panel whose text is
+        already near-white has nothing left to brighten, so the title came out identical
+        to the body and only the bold told them apart.  A window title is branded text -
+        taking it from the brand role says that, and it can never collide with the body
+        because it is a different role."""
+        return brand[0] if brand[0] != DEFAULT else panel[0]
+
+    palette = {
+        # the frame and plain text
+        "text": text,
+        "brand": add_flags(brand, "b"),
+        "brand_sub": dim,
+        "info": dim,
+        "hint": dim,
+        "placeholder": dim,
+        "age": dim,
+        "rule": line,
+        "msg": with_flags(brand, ""),
+        "err": add_flags(bad, "b"),
+        "key": add_flags(brand, "b"),
+        "head": add_flags(brand, "b"),
+        "prompt": add_flags(brand, "b"),
+        "marker": add_flags(brand, "b"),
+        "tab": with_flags(brand, ""),
+        "tab_active": add_flags(select, "b"),
+        # the device list
+        "sel": select,
+        "mark": mark,
+        "match": match,
+        "up": ok,
+        "down": bad,
+        "warn": warn,
+        "wait": warn,
+        # ... and the same on the selected row
+        "mark_sel": on(mark, sel_bg),
+        "match_sel": on(match, sel_bg),
+        "up_sel": on(ok, sel_bg),
+        "down_sel": on(bad, sel_bg),
+        "wait_sel": on(warn, sel_bg),
+        "age_sel": fg_on(mix(select[0], sel_bg, 0.35), sel_bg),
+        # the cursor: a block in the brand colour
+        "cursor": fg_on(panel_bg if panel_bg != DEFAULT else 231, brand[0]),
+        # dialog windows
+        "backdrop": dim,
+        "win": panel,
+        "win_hint": panel,
+        "win_frame": fg_on(mix(panel[0], brand[0], 0.5), panel_bg),
+        "win_title": fg_on(panel_fg(), panel_bg, "b"),
+        "win_label": fg_on(panel_fg(), panel_bg, "b"),
+        "win_key": fg_on(panel_fg(), panel_bg, "b"),
+        "win_err": on(bad, panel_bg, "b"),
+        "field": field,
+        # An idle field is the field's colours on a background moved towards the panel's,
+        # so the active one stands out.  Its foreground has to be checked against that new
+        # background: on a light theme the blend lands near the foreground itself, and the
+        # text in every field you were not typing in disappeared.
+        "field_idle": fg_on(field[0], mix(field[1], panel_bg, 0.45), field[2]),
+    }
+    # the banner: a gradient from the rule colour up to the brand colour
+    for i in range(5):
+        palette["banner%d" % (i + 1)] = (mix(line[0], brand[0], i / 4.0), DEFAULT, "b")
+    # what ssh output is coloured with (highlight.py) - the same roles, no extra section
+    highlight = {"text": text, "up": ok, "down": bad, "warn": warn,
+                 "iface": with_flags(brand, ""), "ip": accent,
+                 "mac": dim, "vlan": mark}
+    # what a tmux session is styled with (tmux.py)
+    tmux = {"border": line, "border_active": with_flags(brand, ""),
+            "title": add_flags(brand, "b"), "status": panel,
+            "status_key": fg_on(panel_fg(), panel_bg, "b")}
+    return palette, highlight, tmux
+
+
+def eight(spec, mono_flags=""):
+    """A 256-colour (fg, bg, flags) as an 8-colour terminal can show it.
+
+    A grey background has no equivalent in 8 colours, and painting it blue would be worse
+    than not painting it: it becomes the terminal's own background plus the attribute that
+    marked it (reverse, underline), which is what the no-colour version does anyway."""
+    fg, bg, flags = spec
+    bg8 = basic(bg)
+    if bg8 is None:                       # a grey bar: the terminal's own background
+        bg8, flags = DEFAULT, "".join(sorted(set(flags) | set(mono_flags or "r")))
+    fg8 = basic(fg)
+    if bg8 >= 0 and (fg8 is None or fg8 == bg8):      # on a coloured bar: readable, not invisible
+        fg8 = 7 if bg8 in (1, 4, 5) else 0
+    elif fg8 is None:
+        fg8 = DEFAULT
+    return fg8, bg8, flags
+
+
+def mono(name, spec):
+    """The attributes alone, for a terminal with no colours at all."""
+    if name in MONO:
+        return MONO[name]
+    flags = set(spec[2])
+    if spec[1] != DEFAULT:                # a background becomes reverse video
+        flags.add("r")
+    return "".join(sorted(flags))
+
+
+class Theme(object):
+    """One theme, ready to use: `look` (name and the three symbols), `colours` (the roles
+    as given), `palette` / `highlight` / `tmux` (everything derived)."""
+
+    def __init__(self, key, look, colours):
+        self.key, self.look, self.colours = key, dict(look), dict(colours)
+        self.palette, self.highlight, self.tmux = derive(self.colours)
+
+    @property
+    def name(self):
+        return self.look.get("name") or self.key
+
+    def eight(self):
+        return dict((n, eight(s, mono(n, s))) for n, s in self.palette.items())
+
+    def mono(self):
+        return dict((n, mono(n, s)) for n, s in self.palette.items())
+
+
+def builtin():
+    return Theme(BUILTIN["key"], BUILTIN["look"], BUILTIN["colours"])
+
+
+# -- the theme you picked, remembered for the next start -----------------------
+# A one-line file in the state folder.  Not truffle.conf: TRuffle never writes that, and a
+# shared truffle.conf is the site's, while the theme is yours.
+STATE_FILE = "theme"
+
+
+def saved_theme(state_dir):
+    """The theme key remembered in the state folder, or ''."""
+    try:
+        with open(os.path.join(state_dir, STATE_FILE), encoding="utf-8") as f:
+            key = f.read().strip()
+    except (OSError, UnicodeError):
+        return ""
+    return key if NAME_RE.match(key) else ""
+
+
+def save_theme(state_dir, key):
+    """Remember it.  Returns an error text or None."""
+    path = os.path.join(state_dir, STATE_FILE)
+    try:
+        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(key + "\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        return "cannot remember the theme: %s" % (e.strerror or e)
+    return None
+
+
+def theme_dir():
+    """Where themes/ is, asked each time: the tests point INSTALL_DIR somewhere clean, and
+    a path captured at import would still read the one next to the source."""
+    from . import INSTALL_DIR
+    return os.path.join(INSTALL_DIR, os.path.basename(_THEME_DIR))
+
+
+def theme_path(key):
+    return os.path.join(theme_dir(), key + ".conf")
+
+
+def theme_keys():
+    """The installed themes, by their `order` then their name; the built-in one is always
+    there, whether or not its file is."""
+    found = {}
+    folder = theme_dir()
+    for entry in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        key = entry[:-5]
+        if not entry.endswith(".conf") or not NAME_RE.match(key):
+            continue
+        try:
+            parser = configparser.ConfigParser(interpolation=None)
+            parser.read(theme_path(key), encoding="utf-8")
+            found[key] = int(parser.get("theme", "order", fallback="99"))
+        except (configparser.Error, OSError, UnicodeError, ValueError):
+            found[key] = 99
+    found.setdefault(BUILTIN["key"], 0)
+    return [key for key, _ in sorted(found.items(), key=lambda kv: (kv[1], kv[0]))]
+
+
+def section(parser, *names):
+    """The first of these sections the file has, as a dict (British or American spelling)."""
+    for name in names:
+        if parser.has_section(name):
+            return dict(parser[name])
+    return {}
+
+
+def load_theme(key):
+    """(Theme, problem or None).  Whatever the file lacks or gets wrong comes from the
+    built-in theme, named in the problem text so it can be fixed."""
+    fallback = builtin()
+    if not NAME_RE.match(key or ""):
+        return fallback, "'%s' is not a theme name - %s instead" % (key, fallback.name)
+    if not os.path.isfile(theme_path(key)):
+        if key == BUILTIN["key"]:
+            return fallback, None                   # built in: its file is optional
+        return fallback, "Theme '%s' not found in %s - %s instead" % (key, theme_dir(), fallback.name)
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(theme_path(key), encoding="utf-8")
+    except (configparser.Error, OSError, UnicodeError) as e:
+        return fallback, "Theme %s: %s - %s instead" % (key, str(e).splitlines()[0], fallback.name)
+
+    bad, look = [], dict(BUILTIN["look"])
+    for name, value in section(parser, "theme").items():
+        if name in ("name", "about", "order"):
+            look[name] = value.strip()
+        elif name in SYMBOLS and len(value.strip()) == 1:
+            look[name] = value.strip()
+        else:
+            bad.append("theme.%s" % name)
+
+    colours = dict(BUILTIN["colours"])
+    for name, value in section(parser, "colours", "colors").items():
+        if name not in ROLES:
+            bad.append("colours.%s" % name)
+            continue
+        try:
+            colours[name] = parse_colour(value, want_bg=name in BACKED)
+        except ThemeError:
+            bad.append("colours.%s" % name)
+
+    theme = Theme(key, look, colours)
+    for name, value in section(parser, "overrides").items():
+        if name not in theme.palette:
+            bad.append("overrides.%s" % name)
+            continue
+        try:
+            theme.palette[name] = parse_colour(value)
+        except ThemeError:
+            bad.append("overrides.%s" % name)
+
+    problem = None
+    if bad:
+        problem = "Theme %s: cannot use %s - the built-in colours there instead" % (
+            key, ", ".join(sorted(bad)[:4]) + (" ..." if len(bad) > 4 else ""))
+    return theme, problem

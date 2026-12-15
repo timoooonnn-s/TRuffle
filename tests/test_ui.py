@@ -12,6 +12,7 @@ import unittest
 from support import SRC, FakeWin, TempDir, args
 from truffle import config, credentials, export, inventory, results, state, tmux
 from truffle.results import Results
+from truffle import theme as apptheme
 from truffle.ui import actions, dialogs, draw, keys, pages, switchlist, theme
 
 
@@ -171,7 +172,7 @@ class TestDetailsPage(unittest.TestCase):
         dev = self.device()
         res = Results()
         res.set("ssh", dev.host, state, time.time(), reason)
-        lines = pages.details_lines(theme.Theme("ascii"), dev, res, 0, 80)
+        lines = pages.details_lines(theme.Palette("ascii"), dev, res, 0, 80)
         return [parts[0][0].strip() for parts in lines], \
                " ".join(parts[-1][0] for parts in lines)
 
@@ -200,14 +201,21 @@ class TestTheme(unittest.TestCase):
     This checks every name the source uses against the palette."""
 
     def palette(self):
-        return set(theme.PALETTE)
+        return set(apptheme.builtin().palette)
+
+    def not_colours(self):
+        """Everything on a Palette that is NOT a colour name - its methods and its own
+        attributes.  Taken from the class, not written out here: a new helper on Palette
+        would otherwise fail this test until someone added it to a list by hand."""
+        return set(dir(apptheme.builtin())) | set(dir(theme.Palette)) | set(vars(theme.Palette("ascii"))) \
+            - self.palette()
 
     def test_every_theme_attribute_exists(self):
         source = ""
         for path in glob.glob(os.path.join(SRC, "truffle", "**", "*.py"), recursive=True):
             with open(path, encoding="utf-8") as f:
                 source += f.read()
-        used = set(re.findall(r"\bth\.(\w+)\b", source)) - {"sym", "colors", "status"}
+        used = set(re.findall(r"\bth\.(\w+)\b", source)) - self.not_colours()
         self.assertTrue(used)
         self.assertEqual(sorted(used - self.palette()), [], "theme attribute used but not defined")
 
@@ -221,7 +229,7 @@ class TestTheme(unittest.TestCase):
             self.assertIn("banner%d" % i, palette)
 
     def test_mono_fallback_covers_only_real_names(self):
-        self.assertEqual(sorted(set(theme.MONO) - self.palette()), [])
+        self.assertEqual(sorted(set(apptheme.MONO) - self.palette()), [])
 
 
 class TestPaste(unittest.TestCase):

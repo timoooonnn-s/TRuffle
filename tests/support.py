@@ -36,8 +36,17 @@ atexit.register(shutil.rmtree, CLEAN_INSTALL, True)
 
 
 def args(**kw):
-    """What argparse would hand load_config."""
-    base = dict(config=None, data=None, log=False, debug=False, check=False, ascii=False)
+    """What argparse would hand load_config, with `kw` overriding it.
+
+    Built from the REAL parser rather than a hand-written dict: a new command-line option
+    used to break every test that calls this, because the dict did not have it and
+    load_config reads it by name.  Taking the defaults from cli.parse_args means a new
+    option arrives here already set to whatever the program itself defaults it to."""
+    from truffle import cli as _cli
+    base = vars(_cli.parse_args([]))
+    unknown = set(kw) - set(base)
+    if unknown:                          # a typo in a test should fail the test, not pass silently
+        raise AssertionError("args(): no such option: %s" % ", ".join(sorted(unknown)))
     base.update(kw)
     return types.SimpleNamespace(**base)
 

@@ -11,6 +11,7 @@ import shutil
 import time
 
 from . import CONFIG_NAME, CONFIG_SECTION, INSTALL_DIR, STATE_NAME
+from .theme import NAME_RE as THEME_NAME_RE, saved_theme
 
 # How long TRuffle keeps the password, in minutes from when it was TYPED (D28): THE one
 # number to change for the whole team (truffle.conf: password_lifetime).  600 = one working
@@ -36,6 +37,7 @@ DEFAULTS = {
     "charset": "auto",
     "tmux": "yes",
     "console_hosts": "*-*-ts?-*",
+    "theme": "truffle",
 }
 # Options the config review of 2026-12-06 took out: now fixed values (the Config defaults
 # below) or gone with their feature.  An old truffle.conf that still sets one keeps
@@ -63,9 +65,10 @@ class Runtime:
     session_log: bool
     debug: bool
     charset_setting: str        # auto / unicode / ascii
+    theme: str                  # themes/<theme>.conf - the one picked in Ctrl-G wins
 
-    # field -> the `truffle --pane` flag that switches it on.  A field with no flag (the
-    # charset, which has three values) is handled in pane_args below.
+    # field -> the `truffle --pane` flag that switches it on.  A field with a value rather
+    # than an on/off (the charset, the theme) is handled in pane_args below.
     FLAGS = (("session_log", "--log"), ("debug", "--debug"))
 
     @property
@@ -78,7 +81,7 @@ class Runtime:
         argv = [flag for name, flag in self.FLAGS if getattr(self, name)]
         if self.charset == "ascii":
             argv.append("--ascii")          # what TRuffle shows now, Ctrl-G included
-        return argv
+        return argv + ["--theme", self.theme]
 
 
 @dataclasses.dataclass
@@ -253,12 +256,18 @@ def load_config(args):
     charset = "ascii" if args.ascii else (raw["charset"] or "auto").lower()
     if charset not in CHARSET_SETTINGS:
         raise ConfigError("charset: use auto, unicode or ascii")
+    # The theme you picked in Ctrl-G beats truffle.conf: the file is the site's default,
+    # the state folder holds your choice.  --theme beats both (and is how a pane is told).
+    theme = (args.theme or saved_theme(state_dir) or raw["theme"] or "truffle").lower()
+    if not THEME_NAME_RE.match(theme):
+        raise ConfigError("theme: '%s' is not a theme name (letters, digits, - and _)" % theme)
 
     return Config(
         live=Runtime(
             session_log=args.log or parse_bool(raw["session_log"], "session_log"),
             debug=args.debug,
             charset_setting=charset,
+            theme=theme,
         ),
         files=files,
         data=data,

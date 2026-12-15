@@ -11,6 +11,7 @@ import time
 from . import LAUNCHER, TMUX_OPTION, TMUX_PREFIX
 from .logs import log_header, session_log_path
 from .terminal import terminal_size
+from .theme import eight as eight_colour
 
 MAX_PANES = 9
 SESSION_PREFIX = TMUX_PREFIX
@@ -131,6 +132,49 @@ def bind_mouse_key():
     return "Ctrl-b %s" % MOUSE_KEY
 
 
+# -- the theme, on a tmux session ----------------------------------------------
+# tmux names an attribute differently from the theme files; `d` (dim) is not supported
+# everywhere, which is why every one of these goes through tmux_try.
+TMUX_FLAGS = {"b": "bold", "u": "underscore", "r": "reverse", "d": "dim"}
+
+
+def tmux_style(spec):
+    """(111, -1, 'b') -> 'fg=colour111,bg=default,bold'."""
+    fg, bg, flags = spec
+    return ",".join(["fg=%s" % ("colour%d" % fg if fg >= 0 else "default"),
+                     "bg=%s" % ("colour%d" % bg if bg >= 0 else "default")]
+                    + [TMUX_FLAGS[f] for f in flags if f in TMUX_FLAGS])
+
+
+def style_session(session, theme, basic_colours=False):
+    """Give one of our tmux sessions the theme's colours: its pane borders, pane titles,
+    status line and copy-mode selection.
+
+    Only the SESSION is styled, never with -g: your own tmux sessions keep whatever you
+    set for them.  `window-style` colours the text inside the panes, which for a theme
+    whose `text` role is the terminal's own colour (most of them) is a no-op - a theme has
+    to ask for it before a device's output is recoloured."""
+    style = theme.tmux
+    if basic_colours:                 # an 8-colour terminal: the nearest basic colour
+        style = dict((name, eight_colour(spec)) for name, spec in style.items())
+    target = session_target(session)
+    for option, spec in (("status-style", style["status"]),
+                         ("status-left-style", style["status_key"]),
+                         ("status-right-style", style["status"]),
+                         ("message-style", style["status_key"])):
+        tmux_try("set-option", "-t", target, option, tmux_style(spec))
+    for option, spec in (("pane-border-style", style["border"]),
+                         ("pane-active-border-style", style["border_active"]),
+                         ("mode-style", style["status_key"]),
+                         ("window-style", theme.palette["text"] if not basic_colours
+                          else eight_colour(theme.palette["text"]))):
+        tmux_try("set-window-option", "-t", target, option, tmux_style(spec))
+    # The border carries the pane title, so it is coloured here and not where the rest of
+    # the border formats are set - the title has to stay readable on the border's colour.
+    tmux_try("set-window-option", "-t", target, "pane-border-format",
+             " #[%s]#{pane_title}#[default] " % tmux_style(style["title"]))
+
+
 def pane_logged_in(pane):
     """A pane is in (or has given up): mark it, and turn sync on when it was the last one.
     Runs in the pane's own TRuffle (--pane), so no state of the main window is needed."""
@@ -246,10 +290,12 @@ def pane_command(cfg, socket_path, ticket, host, name, console=None, login="radi
     return " ".join(shlex.quote(a) for a in argv)
 
 
-def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=None):
+def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=None,
+               theme=None, basic_colours=False):
     """Create a tmux session with one pane per PaneTarget (a bare device is an ssh pane).
     mode / server_mode: the device and terminal-server login of the console panes;
-    users: the ssh user of each held login, {"radius": ..., "local": ..., "server": ...}.
+    users: the ssh user of each held login, {"radius": ..., "local": ..., "server": ...};
+    theme: the colours to style the session with (None leaves tmux's own).
     Returns the session name and {pane id: target} - the pane title cannot be trusted for
     that, a device can set it.
 
@@ -320,7 +366,8 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
         tmux_try("set-option", "-t", session_target(session), SYNC_OPTION, "on")
         sync_when_all_in(session)            # every pane may be in already
     tmux_try("set-window-option", "-t", session, "pane-border-status", "top")
-    tmux_try("set-window-option", "-t", session, "pane-border-format", " #{pane_title} ")
+    if theme is not None:
+        style_session(session, theme, basic_colours)
     tmux_try("set-option", "-t", session, "status-left", "[TRuffle]  ")
     # status-right is a tmux format: the SYNC marker follows the window option live, also
     # when you switch it yourself.
@@ -397,6 +444,12 @@ class PaneSessions(object):
                     return changed, error, others
                 changed += 1
         return changed, None, others
+
+    def restyle(self, theme, basic_colours=False):
+        """A theme was picked while our panes are running: give it to them now, so the
+        choice is not only visible after the next multi-ssh."""
+        for session in self.refresh() if self.mine else []:
+            style_session(session, theme, basic_colours)
 
     def close(self, sessions):
         """Kill them - you closed them, so they are not reported as "ended"."""

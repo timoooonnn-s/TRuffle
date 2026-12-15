@@ -36,11 +36,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Without git, only these project files are shipped.
 ALLOW = re.compile(r"^(truffle|[^/]+\.md|data\.example\.csv|(truffle|tmux)\.conf\.example"
                    r"|\.git(ignore|attributes)"
+                   r"|themes/[^/]+\.(conf|md)"
                    r"|(tests|tools)/[^/]+\.py|src/truffle/([^/]+/)?[^/]+\.py)$")
 VERSION_FILE = os.path.join("src", "truffle", "__init__.py")
 # Never shipped, even if tracked: site data, local settings, build output, caches.
 # council/ holds the design notes of this workspace - it is not part of the deliverable.
-EXCLUDE = re.compile(r"^council/|(^|/)(data\.csv|truffle\.conf|dist|\.git|__pycache__|\.DS_Store)(/|$)|\.pyc$|\.log$")
+#
+# data.csv and truffle.conf are anchored to the root on purpose.  They used to match at any
+# depth, which quietly dropped themes/truffle.conf - the built-in theme - out of every
+# bundle, because its file is named after the program like the site's config file is.
+EXCLUDE = re.compile(r"^council/|^(data\.csv|truffle\.conf)$"
+                     r"|(^|/)(dist|\.git|__pycache__|\.DS_Store)(/|$)|\.pyc$|\.log$")
 
 EXTRACTOR = r'''#!/usr/bin/env python3
 """TRuffle %(version)s - self-extracting bundle, created %(created)s.

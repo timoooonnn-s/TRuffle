@@ -25,6 +25,7 @@ from ..export import export_csv, export_path
 from ..results import KINDS, PING_UP, STATUS_COLUMNS
 from ..search import field_hint, known_field
 from ..state import UserState
+from ..theme import load_theme, save_theme, theme_keys
 from ..terminal import which
 from ..tmux import MAX_PANES, PaneSessions
 from .actions import Actions
@@ -64,7 +65,8 @@ class App(object):
 
     def __init__(self, scr, cfg):
         self.cfg = cfg
-        self.screen = Screen(scr, cfg.live.charset)
+        theme, theme_problem = load_theme(cfg.live.theme)
+        self.screen = Screen(scr, cfg.live.charset, theme)
         self.screen.backdrop = lambda: self.draw(refresh=False)
         self.store = UserState(cfg.state_dir)
         self.results = self.store.load_results()          # the last check's results
@@ -81,7 +83,9 @@ class App(object):
         self.screen.resume()           # bracketed paste on
         self.load()
         pruned, prune_error = prune_logs(cfg)
-        if self.store.error or prune_error:
+        if theme_problem:
+            self.message(theme_problem, error=True, seconds=15)
+        elif self.store.error or prune_error:
             self.message(self.store.error or prune_error, error=True, seconds=15)
         elif pruned and not self.list.load_error and not self.list.issues:
             self.message("Deleted %d old session log%s - %s"
@@ -780,6 +784,9 @@ class App(object):
             key = settings_window(self.screen, self.settings_rows(held))
             if key in ("ESC", "ENTER", "q", "Q", "CTRL_G"):
                 return
+            if key in ("LEFT", "RIGHT", "t", "T"):
+                self.cycle_theme(-1 if key in ("LEFT", "T") else 1)
+                continue
             option = next((option for k, _, option in TOGGLES if k == key), None)
             slot = next((s for i, (s, _, _) in enumerate(held, 1) if key == str(i)), None)
             if option:
@@ -793,7 +800,10 @@ class App(object):
 
     def settings_rows(self, held):
         cfg = self.cfg
-        rows = []
+        sym = self.screen.sym
+        rows = [("%s t" % sym["lr"], "Theme",
+                 "%s %s %s" % (sym["lt"], self.screen.th.theme.name, sym["gt"]),
+                 self.screen.th.theme.look.get("about", ""))]
         for key, label, option in TOGGLES:
             on = getattr(cfg.live, option)
             extra = {"session_log": cfg.log_dir, "debug": cfg.debug_log}.get(option, "") if on else ""
@@ -802,6 +812,24 @@ class App(object):
         written = logs_since(cfg, cfg.started)
         rows.append(("f", "Log files of this session", "%d" % len(written), "f: paths"))
         return rows
+
+    def cycle_theme(self, step):
+        """Ctrl-G left / right: the next theme, applied at once so you can see it.  Which
+        one you picked is remembered for the next start - truffle.conf is the site's
+        default and is never written to."""
+        keys = theme_keys()
+        at = keys.index(self.cfg.live.theme) if self.cfg.live.theme in keys else 0
+        key = keys[(at + step) % len(keys)]
+        theme, problem = load_theme(key)
+        self.cfg.live.theme = key
+        self.screen.apply_theme(theme)
+        self.actions.restyle_panes(theme)
+        error = save_theme(self.cfg.state_dir, key)
+        if problem or error:
+            self.message(problem or error, error=True, seconds=12)
+        else:
+            self.message("Theme %s%s" % (theme.name,
+                                         " - kept for the next start" if len(keys) > 1 else ""), seconds=6)
 
     def toggle(self, option):
         live = self.cfg.live

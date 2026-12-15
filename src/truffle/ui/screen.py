@@ -9,20 +9,25 @@ import time
 from .. import terminal
 from .draw import fit, fit_hints, put, wrap_lines
 from .keys import read_key
-from .theme import Theme
+from .theme import Palette
 
 
 class Screen(object):
 
-    def __init__(self, scr, charset):
+    def __init__(self, scr, charset, theme=None):
         self.scr = scr
-        self.th = Theme(charset)
+        self.th = Palette(charset, theme)
         self.msg, self.msg_error, self.msg_until = "", False, 0.0
         self.backdrop = lambda: None      # draws what a dialog window sits on (the main screen)
 
     @property
     def sym(self):
         return self.th.sym
+
+    def apply_theme(self, theme):
+        """Use another theme now; every cell is repainted, not only the changed ones."""
+        self.th.apply(theme)
+        self.scr.clear()
 
     def notes(self):
         """How TRuffle talks while ssh has the terminal, in this screen's symbols."""

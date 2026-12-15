@@ -278,7 +278,8 @@ class Actions(object):
         users = dict((kind, login.user) for kind, login in
                      (("radius", own), ("local", local), ("server", server)) if login is not None)
         try:
-            session, panes = open_panes(self.cfg, targets, handover, mode, server_mode, users)
+            session, panes = open_panes(self.cfg, targets, handover, mode, server_mode, users,
+                                        self.screen.th.theme, self.basic_colours())
         except TMUX_ERRORS + (ValueError,) as e:
             handover.close()
             self.message("tmux failed: %s" % e, error=True, seconds=15)
@@ -420,6 +421,14 @@ class Actions(object):
 
     def record_panes(self, on):
         return self.panes.record(self.cfg, on)
+
+    def basic_colours(self):
+        """Is this terminal down to the 8 colours PuTTY's default `xterm` has?"""
+        return self.screen.th.colors == 8
+
+    def restyle_panes(self, theme):
+        """A theme was picked in Ctrl-G: restyle the tmux sessions this window opened."""
+        self.panes.restyle(theme, self.basic_colours())
 
     # -- background duties ------------------------------------------------------------
 
