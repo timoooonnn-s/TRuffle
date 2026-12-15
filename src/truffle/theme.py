@@ -18,8 +18,9 @@ derived, and so are the 8-colour and the no-colour versions.  The old palette wa
 of 51 entries written out twice, once for 256 colours and once for 8, which is the reason
 there was only ever one theme.
 
-Anything derived can still be overridden by name in an [overrides] section, so a theme is
-never stuck with a blend it does not like.
+Anything on the SCREEN can still be overridden by name in an [overrides] section, so a theme
+is never stuck with a blend it does not like.  The tmux and ssh-highlight colours are not in
+that list: they come straight from the roles, so changing the role is the way to change them.
 
 The default theme is built in, so a missing or broken theme file never stops the program:
 whatever it lacks or gets wrong falls back to this one, with a message saying what."""
@@ -45,7 +46,7 @@ NAME_RE = re.compile(r"^[a-z0-9_-]+$")
 # Signal Blue 26, Steel 67, Sky 111, Mist 189 (STYLE.md).
 BUILTIN = {
     "key": "truffle",
-    "look": {"name": "Truffle Blue", "order": "1", "about": "navy and sky - the original",
+    "look": {"name": "Truffle Blue", "order": "0", "about": "navy and sky - the original",
              "rule": "─", "marker": "▌", "prompt": "›"},
     "colours": {
         "brand":  (111, DEFAULT, "b"),
@@ -88,7 +89,12 @@ def parse_colour(text, want_bg=False):
         if part == "-":
             numbers.append(DEFAULT)
             continue
-        if not part.lstrip("-").isdigit() or not -1 <= int(part) <= 255:
+        # Plain ASCII digits only, checked BEFORE int().  str.isdigit() is true for "--5"
+        # once the minus signs are stripped and for characters like "2" (superscript two)
+        # and full-width digits, so the old check let three kinds of nonsense reach int():
+        # two of them raised ValueError, which load_theme does not catch - a theme file
+        # edited by hand could stop TRuffle starting - and the third was accepted silently.
+        if not part.isascii() or not part.isdigit() or not 0 <= int(part) <= 255:
             raise ThemeError("'%s' is not a colour: 0-255, or - for the terminal's own" % part)
         numbers.append(int(part))
     fg = numbers[0]
@@ -160,7 +166,6 @@ def derive(roles):
         "match": match,
         "up": ok,
         "down": bad,
-        "warn": warn,
         "wait": warn,
         # ... and the same on the selected row
         "mark_sel": on(mark, sel_bg),
@@ -174,7 +179,14 @@ def derive(roles):
         # dialog windows
         "backdrop": dim,
         "win": panel,
-        "win_hint": panel,
+        # The DIM attribute, not a dimmer colour.  `win_hint` used to be `panel` exactly,
+        # so a dialog's sentences were drawn in the body text's colour with nothing marking
+        # them as the quieter thing they are.  Mixing towards the panel's background does
+        # not work: on a dark panel the result (189 -> 146 here) drops to 2.8:1, below the
+        # floor every other cell is held to, and contrast-correcting it puts it straight
+        # back to the body colour.  A terminal already has an attribute for exactly this,
+        # and on one that ignores A_DIM the hint merely looks as it did before.
+        "win_hint": add_flags(panel, "d"),
         "win_frame": fg_on(mix(panel[0], brand[0], 0.5), panel_bg),
         "win_title": fg_on(panel_fg(), panel_bg, "b"),
         "win_label": fg_on(panel_fg(), panel_bg, "b"),
@@ -293,14 +305,25 @@ def theme_path(key):
     return os.path.join(theme_dir(), key + ".conf")
 
 
+def theme_exists(key):
+    """Is there a theme by this name?  The built-in one is always there, file or not."""
+    return bool(NAME_RE.match(key or "")) and (key == BUILTIN["key"] or os.path.isfile(theme_path(key)))
+
+
 def theme_keys():
     """The installed themes, by their `order` then their name; the built-in one is always
     there, whether or not its file is."""
     found = {}
     folder = theme_dir()
-    for entry in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        key = entry[:-5]
-        if not entry.endswith(".conf") or not NAME_RE.match(key):
+    try:
+        entries = sorted(os.listdir(folder))
+    except OSError:
+        entries = []            # gone, or not ours to read: the built-in theme still works
+    for entry in entries:
+        if not entry.endswith(".conf"):
+            continue
+        key = entry[:-len(".conf")]
+        if not NAME_RE.match(key):
             continue
         try:
             parser = configparser.ConfigParser(interpolation=None)
@@ -308,7 +331,7 @@ def theme_keys():
             found[key] = int(parser.get("theme", "order", fallback="99"))
         except (configparser.Error, OSError, UnicodeError, ValueError):
             found[key] = 99
-    found.setdefault(BUILTIN["key"], 0)
+    found.setdefault(BUILTIN["key"], int(BUILTIN["look"]["order"]))
     return [key for key, _ in sorted(found.items(), key=lambda kv: (kv[1], kv[0]))]
 
 

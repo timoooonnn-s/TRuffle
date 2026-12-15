@@ -128,12 +128,12 @@ def readable(fg, bg, ratio=4.0):
     # white on pale blue.  The direction is whichever end, black or white, this background
     # has more room towards.
     white, black = nearest((255, 255, 255)), nearest((0, 0, 0))
-    towards = 1.0 if (contrast(white, bg) or 0) >= (contrast(black, bg) or 0) else -1.0
+    towards = 1.0 if contrast(white, bg) >= contrast(black, bg) else -1.0
     best = fg
     for step in range(1, 21):
         candidate = shade(fg, towards * step / 20.0)
         best = candidate
-        if (contrast(candidate, bg) or ratio) >= ratio:
+        if contrast(candidate, bg) >= ratio:
             break
     return best
 
@@ -154,8 +154,10 @@ def basic(colour):
         hue = 60 * (b - r) / (hi - lo) + 120
     else:
         hue = 60 * (r - g) / (hi - lo) + 240
+    # The formula above gives -60..300, so this table covers every hue it can produce;
+    # red is the answer at both ends of it, which is why it closes the list as well.
     for limit, name in ((30, RED), (90, YELLOW), (165, GREEN), (200, CYAN),
-                        (280, BLUE), (330, MAGENTA), (360, RED)):
+                        (280, BLUE), (330, MAGENTA)):
         if hue < limit:
             return name
-    return WHITE
+    return RED

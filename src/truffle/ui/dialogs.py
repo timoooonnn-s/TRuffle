@@ -125,10 +125,10 @@ def save_dialog(screen, address, name, login, user, saved=False, error=None, is_
         console = is_console(clean(entry["name"]))
         login = "radius" if console else DEVICE_LOGINS[li]
         manual = login == "manual"
-        name_row = Entry("Name", entry["name"], limit=64)
+        name_row = Entry("Name", entry["name"])
         login_row = Pick("Login", login, focus=not console,
                          hint=SAVE_CONSOLE_TEXT if console else SAVE_LOGIN_TEXT[login])
-        user_row = Entry("User", entry["user"], limit=64) if manual else None
+        user_row = Entry("User", entry["user"]) if manual else None
         rows = [Shown("Address", address), name_row, login_row]
         rows += ([user_row] if user_row else []) + [Err(error), Gap(), Note(SAVE_NOTE)]
         if not rows[field].focus:              # the row it was on is not there this frame
@@ -200,7 +200,6 @@ def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, serve
             info = Note("Line = the port on the terminal server: 12 -> %d. Several: 3 7 12"
                         % (cfg.console_port_base + 12))
         rows = [Entry(name if many else "Lines", texts[i], value_x=WIDE_VALUE_X, field_width=23,
-                      limit=40, keep=lambda c: c.isdigit() or c in " ,-",
                       extra="%d panes" % len(parsed[i]) if parsed[i] and len(parsed[i]) > 1 else "")
                 for i, (name, _) in enumerate(servers)]
         # The two logins, in the order they happen (D47); the terminal server's is a choice
@@ -358,7 +357,7 @@ def group_dialog(screen, devices, name="", existing=(), error=None):
     form = Form(screen, "Save group", "%d devices, in this pane order" % len(devices))
     while True:
         rows = [Note(", ".join(devices)), Gap(),
-                Entry("Name", name, prefix="@", limit=32, keep=valid_group_name),
+                Entry("Name", name, prefix="@"),
                 Err(error), Gap()]
         if existing:
             rows.append(Note("Yours: " + ", ".join(existing)))

@@ -3,6 +3,9 @@
 A pseudo-terminal plays the user's terminal; a thread on its other side
 waits for text and types like a user would.
 """
+
+# This module waits on real processes - real pseudo-terminals.  tests/run.py reads this.
+SLOW = True
 import os
 import pty
 import select

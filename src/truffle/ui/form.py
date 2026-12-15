@@ -29,7 +29,7 @@ WIDE_VALUE_X = 21           # ... when a row's label is long (the console window
 CHROME = 4
 
 
-def wrapped(text, width, more="…"):
+def wrapped(text, width):
     """A sentence as the lines it needs - never cut, because these are sentences and a
     window can grow.  break_on_hyphens off: a device or account name (ber-core-ts1-a)
     must not be torn apart at its hyphens."""
@@ -134,9 +134,9 @@ class Entry(Shown):
     focus = True
 
     def __init__(self, label, value, mask=False, prefix="", hint="", value_x=VALUE_X,
-                 limit=None, keep=None, field_width=None, extra=""):
+                 field_width=None, extra=""):
         Shown.__init__(self, label, value, hint, value_x)
-        self.mask, self.prefix, self.limit, self.keep = mask, prefix, limit, keep
+        self.mask, self.prefix = mask, prefix
         # field_width: a field that does NOT stretch to the window, so something can sit
         # beside it - `extra`, which the console window uses for "3 panes".
         self.field_width, self.extra = field_width, extra
@@ -151,7 +151,9 @@ class Entry(Shown):
         shown = (self.prefix + text)[-fw:]
         put(scr, y, x0 + self.value_x, " " + shown.ljust(fw), th.field if active else th.field_idle)
         if active:
-            put(scr, y, x0 + self.value_x + 1 + len(shown), " ", th.cursor)
+            # min(): a field filled to its width put the cursor one column PAST the field,
+            # onto the window frame.  It sits on the last character instead.
+            put(scr, y, x0 + self.value_x + 1 + min(len(shown), fw - 1), " ", th.cursor)
         if self.extra:
             at = x0 + self.value_x + fw + 2
             put(scr, y, at, fit(self.extra, max(0, (x0 + width - 2) - at), sym["more"]), th.win_hint)
@@ -212,7 +214,10 @@ class Form(object):
         for i in range(len(rows) - 1, -1, -1):
             if over <= 0:
                 break
-            give = min(keep[i] - 1, over)        # every row keeps at least its own line
+            # max(0, ...): the error row is 0 lines high when there is no error, and
+            # `keep[i] - 1` is then -1 - which SUBTRACTED a line, so the empty row gained
+            # a blank line of its own and every other row gave up one more.
+            give = max(0, min(keep[i] - 1, over))    # every row keeps at least its own line
             keep[i] -= give
             over -= give
         # Still too tall: there are more ROWS than the screen has lines, and no amount of

@@ -31,13 +31,19 @@
 
 # ssh program and extra options. Your options take precedence over TRuffle's.
 # Both are split into words like in a shell; quotes around the whole value are fine too.
-# A wrapper in front of ssh, with or without quotes:
-#   ssh_command = ct ssh          (same as: ssh_command = "ct ssh")
+# A wrapper in front of ssh, with or without quotes - a jump helper, or ssh at a full path:
+#   ssh_command = /usr/local/bin/ssh
+#   ssh_command = "jump ssh"
 # Example for very old switch firmware:
 #   ssh_options = -o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa
 # When `ssh_command` cannot be RUN at all (not on PATH, a dead venv), TRuffle says so and
-# connects with plain `ssh` instead - for chromaterm's `ct` that only costs the colours.
+# connects with plain `ssh` instead.
 # Never a retry for a connection that failed: a refused password is never tried twice.
+#
+# NOT the place for a colouriser such as chromaterm's `ct`. TRuffle colours ssh output
+# itself now, in the theme's colours (`highlight` below) - a colouriser here would colour
+# it a second time, and the two fight. If you want chromaterm instead of the theme, set
+# `highlight_command = ct` below, which turns TRuffle's own colouring off for you.
 #ssh_command = ssh
 #ssh_options =
 

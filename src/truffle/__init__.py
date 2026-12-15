@@ -4,7 +4,9 @@ Python 3.8+, standard library only (R1).  The `truffle` file next to `src/` star
 
 How the package is cut, from the bottom up - a module only imports the ones above it:
 
-    config        truffle.conf -> Config         runtime     what Ctrl-G flips while it runs
+    colour        the colour maths: the xterm cube, blending, contrast
+    theme         a theme file -> every colour the program draws with
+    config        truffle.conf -> Config         Runtime     what Ctrl-G flips while it runs
     inventory     the device list (CSV) -> Device
     search        the search language
     results       PING / SSH results in memory   state        the per-user files (locked)
@@ -18,6 +20,9 @@ How the package is cut, from the bottom up - a module only imports the ones abov
     pane          what runs inside one tmux pane
     ui/           the curses screens
     cli           the command line
+
+`colour` and `theme` sit ABOVE config on purpose: config validates the theme name and reads
+the one you picked, and tmux and highlight need a theme too, so a theme cannot live in ui/.
 
 Renaming the program: everything structural is in the block of constants below, plus the
 `truffle` launcher, the `src/truffle` folder and the BANNER in ui/theme.py.  The product

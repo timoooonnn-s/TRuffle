@@ -1,6 +1,9 @@
 """End-to-end: the real curses UI in a tmux pane, ssh = tests/fake_ssh.py.
 Runs on a private tmux server (support.PrivateTmux) - never on yours.
 Skipped when tmux is not installed."""
+
+# This module waits on real processes - real tmux sessions, the real curses UI.  tests/run.py reads this.
+SLOW = True
 import os
 import shlex
 import shutil
@@ -38,16 +41,21 @@ class TmuxHarness(unittest.TestCase):
     The helpers only - the tests are in UiSmokeTest, and a test class of its own (one
     with another CSV, say) inherits these without re-running them."""
 
+    DATA = ("Name;IP;subnet;aliases;comment\n"
+            "fake-good;10.99.0.1;lab;Good switch;pw secret\n"
+            "fake-two;10.99.0.5;lab;Second good switch;pw secret\n"
+            "fake-dead;10.99.0.3;lab;Dead switch;timeout\n"
+            "slow-mac;10.99.0.6;lab;Dead, macOS wording;timeout\n"
+            "hang-sw;10.99.0.4;lab;Hangs while connecting;\n"
+            "sw10;192.0.2.10;ber;Core Berlin;\n")
+
     def setUp(self):
+        # DATA is a class attribute so a subclass with its own devices gets ONE start.
+        # BurstTest used to write its CSV after this and start again, which started and
+        # threw away a whole TRuffle per test.
         self.tmp = tempfile.mkdtemp()
         with open(os.path.join(self.tmp, "data.csv"), "w") as f:
-            f.write("Name;IP;subnet;aliases;comment\n"
-                    "fake-good;10.99.0.1;lab;Good switch;pw secret\n"
-                    "fake-two;10.99.0.5;lab;Second good switch;pw secret\n"
-                    "fake-dead;10.99.0.3;lab;Dead switch;timeout\n"
-                    "slow-mac;10.99.0.6;lab;Dead, macOS wording;timeout\n"
-                    "hang-sw;10.99.0.4;lab;Hangs while connecting;\n"
-                    "sw10;192.0.2.10;ber;Core Berlin;\n")
+            f.write(self.DATA)
         self.start()
 
     # Everything these tests rely on is set here: the launcher is the real one, so it

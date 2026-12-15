@@ -2,6 +2,9 @@
 
 Run from the tests/ directory:  python3 -m unittest test_burst -v
 """
+
+# This module waits on real processes - nine panes logging in at once.  tests/run.py reads this.
+SLOW = True
 import os
 import sys
 import time
@@ -16,13 +19,8 @@ ROUNDS = int(os.environ.get("BURST_ROUNDS", "3"))
 class BurstTest(TmuxHarness):
     """Nine devices that all take "secret" (fake_ssh's default branch)."""
 
-    def setUp(self):
-        super().setUp()
-        with open(os.path.join(self.tmp, "data.csv"), "w") as f:
-            f.write("Name;IP;subnet;aliases;comment\n")
-            for i in range(9):
-                f.write("burst-%d;10.99.0.%d;lab;Burst switch;\n" % (i, 30 + i))
-        self.start()
+    DATA = ("Name;IP;subnet;aliases;comment\n"
+            + "".join("burst-%d;10.99.0.%d;lab;Burst switch;\n" % (i, 30 + i) for i in range(9)))
 
     def new_session(self, known, timeout=20):
         """The session TRuffle has just started - not one already running (6 then 9)."""

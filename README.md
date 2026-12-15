@@ -487,9 +487,17 @@ own login. TRuffle does both logins in one go:
 | 1. the terminal server | your RADIUS login, or its local account (lab terminal servers) | `radius` / `local` |
 | 2. the device behind it | RADIUS, its local account, or you yourself | `radius` / `local` / `manual` |
 
-**Which rows are terminal servers** is decided by their **name**, with the same `*` / `?` patterns as
-the [search](#search): `ab-12-ts1-01` is one, `ab-12-s34-w4` is not. `truffle --check` prints how many it
-recognised.
+**Which rows are terminal servers** is decided by `console_hosts` — by their **name**, with the same
+`*` / `?` patterns as the [search](#search), or by a **column** of your device list:
+
+```ini
+console_hosts = *-*-ts?-*          # by name: ab-12-ts1-01 is one, ab-12-s34-w4 is not
+console_hosts = type=console       # by the `type` column, however it is capitalised
+console_hosts = *-*-ts?-*, type=ts # either one
+```
+
+The column form is there for lists that already say so in a column of their own — a naming
+convention is not something every site has. `truffle --check` prints how many it recognised.
 
 Press **Enter** (ssh) on a terminal server and TRuffle asks:
 
@@ -507,6 +515,10 @@ Press **Enter** (ssh) on a terminal server and TRuffle asks:
 - **Lines:** type the number, `12` becomes `7012` (7000 + line). **Several lines**
   (`3 7 12`, or `3-5 12`) open [one tmux pane per line](#several-consoles-at-once). The lines you
   used last on that terminal server are filled in — only as a suggestion, lines get re-cabled.
+- **No line at all** — leave the field empty — sshes to the **terminal server's own command
+  line**. A terminal server is a switch too: its ports need configuring, and it has a CLI like
+  everything else in the list. That is a plain ssh, with no `:port` in the username and no second
+  login behind a serial line, so the device login below does not apply.
 - **Terminal server** (`↓` to it, then `←` `→`), the login at the terminal server itself:
   - **radius**: your RADIUS login — the same one as for ssh, asked once per session.
   - **local**: the terminal server's own local account, for **lab terminal servers without
@@ -611,8 +623,10 @@ that won't log in. **`Ctrl-G`** opens them without restarting TRuffle:
 
 | Key | Setting | What it does |
 |---|---|---|
+| `t` `←` `→` | Theme | the colour theme, changed while you watch. Your choice is remembered for next time; `truffle.conf` holds the site's default. [Writing one](#colours-and-symbols) takes thirteen lines |
 | `l` | Session log | start/stop recording ssh sessions to files ([details](#session-logging)), **including tmux panes that are already running**. Shows the folder while on - `~` for your home directory, and a path too long for the window keeps its end (`…/by-user/logs`) |
 | `d` | Debug log | start/stop recording what happens around each login ([details](#debug-log)). Shows the file while on |
+| `c` | Colour in ssh | colour what a switch shows — interfaces, up/down, addresses, VLANs — in the theme's colours. The [session log](#session-logging) always stays plain |
 | `1` `2` `3` | Forget **one** login | one row per login held, named by the user it logs in as: your RADIUS login, the devices' [local account](#terminal-servers-console), a terminal server's. Mistyped one of them? Drop that one and keep the rest |
 | `p` | Forget all of them | drops every login held, e.g. before you leave your desk. Running sessions and tmux panes are untouched either way |
 | `f` | Log files of this session | lists every log file written since TRuffle started, with its [full path](#where-the-log-files-are) |
@@ -959,9 +973,38 @@ A second TRuffle window of yours that logs at the same time shows up in the list
 
 ## Colours and symbols
 
-- **Colours:** shades of blue with small orange/green/red highlights ([STYLE.md](STYLE.md)).
-  256 colours in Tabby or with `TERM=xterm-256color`, 8 colours in PuTTY's default `TERM=xterm`,
-  and bold/reverse on terminals without colour.
+- **Colours:** six themes ship in `themes/`. `Ctrl-G`, then `←` `→`, changes the theme while you
+  watch; what you pick is remembered for you, and `theme = fjord` in `truffle.conf` sets the site's
+  default. 256 colours in Tabby or with `TERM=xterm-256color`, 8 colours in PuTTY's default
+  `TERM=xterm`, and bold/reverse on terminals without colour — all three worked out from the theme.
+
+  | | |
+  |---|---|
+  | `truffle` | navy and sky — the original ([STYLE.md](STYLE.md)) |
+  | `fjord` | cool, calm, Nord-like frost |
+  | `amber` | one colour, retro, very calm |
+  | `moss` | green accents, no heavy bars |
+  | `graphite` | almost monochrome, one magenta accent |
+  | `paper` | for light terminal backgrounds |
+
+- **Writing a theme** is thirteen lines — what a colour is *for*, not where it is drawn:
+
+  ```bash
+  cp themes/truffle.conf themes/mine.conf
+  ```
+
+  Change the numbers, press `Ctrl-G` and pick it. Everything else is worked out from those
+  thirteen: the selected-row version of every colour, the dialog windows, the banner, the tmux
+  session's borders and status line, the colours in ssh output, the 8-colour version and the
+  no-colour version. Nothing derived can come out unreadable — the tests check every theme's
+  every colour against the background it lands on. [themes/README.md](themes/README.md) is the
+  whole of it.
+
+- **Colour in what ssh shows:** `Ctrl-G`, `c` colours interfaces, up/down, IP and MAC addresses
+  and VLANs in a session, in the theme's colours. Nothing is ever written inside an escape
+  sequence the switch sent, what the switch had set is put back afterwards, and the
+  [session log](#session-logging) never sees any of it. A site that already has ChromaTerm can
+  use that instead: `highlight_command = ct`.
 - **Symbols:** lines and symbols use Unicode on UTF-8 terminals. If they look garbled, use `--ascii` or `charset = ascii`.
 
 ## Security
@@ -1026,8 +1069,20 @@ A second TRuffle window of yours that logs at the same time shows up in the list
 ## Development
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 tests/run.py fast
 ```
+
+```bash
+python3 tests/run.py
+```
+
+- `fast` is the sixteen modules that answer in about **three seconds** — run it on every edit.
+  With no argument every module runs, which takes about **four minutes** and is what a release is
+  checked with. `slow` runs only the three that take that time: they drive real pseudo-terminals,
+  a real curses UI in real tmux sessions, and nine panes logging in at once. They cover the part
+  of TRuffle that matters most and could only be made fast by faking the thing they exist to test.
+  A module says it is slow itself, with `SLOW = True` at the top; a module `fast` ran that took
+  longer than three seconds fails the run and prints the line to add.
 
 - The `truffle` file is only a launcher; the code is the package in `src/truffle/`, one module per job.
   Its docstring (`src/truffle/__init__.py`) maps them: the lower modules (config, device list, search,

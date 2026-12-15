@@ -10,7 +10,7 @@ import sys
 import time
 
 from . import CREDIT, NAME, TITLE, VERSION
-from .config import ConfigError, load_config
+from .config import ConfigError, highlight_problem, load_config
 from .console import is_console_server
 from .credentials import minutes_text
 from .export import exports_since
@@ -19,6 +19,7 @@ from .logs import keep_text, log_sink, logs_since
 from .pane import pane_main
 from .session import not_plain_ssh, raw_mode_visible
 from .state import CONSOLE_MODES, SERVER_MODES
+from .theme import load_theme, theme_keys
 from .terminal import bracketed_paste, harden_process, which
 from .tmux import truffle_sessions
 from .ui.app import App
@@ -93,6 +94,19 @@ def check(cfg):
         no_warnings = False
         print("ssh results  : NOT RELIABLE - this system does not show TRuffle when ssh starts a\n"
               "               session, so every login would be recorded as failed")
+    # The theme is a file now, so it is a thing that can be missing or wrong: --check is
+    # where you find that out without starting the screen.
+    theme, theme_problem = load_theme(cfg.live.theme)
+    print("theme        : %s (%s)%s" % (theme.key, theme.name,
+                                        "  -  %s" % theme_problem if theme_problem else ""))
+    if theme_problem:
+        no_warnings = False
+    print("themes found : %s" % ", ".join(theme_keys()))
+    print("ssh colours  : %s" % ("off" if not cfg.live.highlight else
+                                 " ".join(cfg.highlight_command) or "the theme's"))
+    problem = highlight_problem(cfg) if cfg.live.highlight else None
+    if problem:
+        print("  WARNING: %s" % problem)
     print("state dir    : %s" % cfg.state_dir)
     print("session log  : %s" % (cfg.log_dir if cfg.live.session_log else "off"))
     print("old logs     : %s" % keep_text(cfg))
@@ -184,6 +198,7 @@ def main(argv=None):
         # Only what TRuffle passed counts - not truffle.conf, which a Ctrl-G change in
         # TRuffle (log off, other symbols) does not touch.
         cfg.live.session_log = args.log
+        cfg.live.highlight = args.highlight
         cfg.live.charset_setting = "ascii" if args.ascii else "unicode"
         console = args.pane_console
         if console and not (console[0].isdigit() and console[1] in CONSOLE_MODES):

@@ -1,6 +1,7 @@
 """Shared test helpers.  Importing this puts src/ on the path, so `import truffle` works.
 
-Run from the repository root:  python3 -m unittest discover -s tests -v
+Run from the repository root:  python3 tests/run.py fast   (about 3 seconds)
+                              python3 tests/run.py        (everything, about 4 minutes)
 """
 import atexit
 import os

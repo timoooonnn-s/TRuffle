@@ -18,9 +18,18 @@ echo of what you are typing) so the terminal never looks stuck."""
 
 import re
 
-# Everything the device may send that is not text.  CSI, OSC, charset selection, and the
-# handful of two-character sequences a network CLI uses.
-ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]|\x1b[=>78]")
+# Everything the device may send that is not text: CSI, the string sequences (OSC and
+# friends), charset selection, and the two-character sequences a network CLI uses.
+#
+# A string sequence may be ended by BEL *or* by ST (ESC \).  Matching only BEL meant an
+# ESC]0;...ESC\ window title was read as plain text, so a title containing "down" had a
+# colour written into the middle of it - the one thing this module says it never does.
+ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]"
+                    r"|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)"
+                    r"|\x1b[()][0-9A-Za-z]"
+                    r"|\x1b[=>78]")
+# The start of a sequence whose end has not arrived yet, at the very end of a chunk.
+PARTIAL = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*|[\]PX^_][^\x07\x1b]*\x1b?|[()]|)$")
 
 # class -> pattern.  The first that matches wins, so order matters: "administratively
 # down" has to come before "down", and a MAC before an IPv6 address.
@@ -71,12 +80,19 @@ class Highlighter(object):
         return self.text.encode()
 
     def end(self):
-        return b"\x1b[39;49;22;24;27m" if self.text else b""
+        return RESET.encode() if self.text else b""
 
     def feed(self, data):
         """What to put on the terminal: the lines that have ended, coloured."""
         data = self.pending + data
         cut = data.rfind(b"\n") + 1
+        # An escape sequence can straddle a read boundary just as a word can.  Hold back
+        # from the start of one whose end has not arrived, or the rest of it would be
+        # treated as text and painted into.
+        head = data[:cut].decode("utf-8", "surrogateescape")
+        partial = PARTIAL.search(head)
+        if partial:
+            cut = len(head[:partial.start()].encode("utf-8", "surrogateescape"))
         self.pending = data[cut:]
         return self.colour(data[:cut])
 
@@ -92,10 +108,16 @@ class Highlighter(object):
         if not found:
             return escape
         codes = found.group(1).split(";")
-        if codes[0] in ("", "0"):
+        # A reset is only a reset when it says nothing else.  `ESC[0;31m` is extremely
+        # common and means "reset, then red": treating it as a plain reset put the theme's
+        # text colour on straight after it, so the device's red never appeared at all.
+        if codes[0] in ("", "0") and len(codes) == 1:
             self.device = ""                 # the device reset: nothing of its own is set
             return escape + self.text        # ... so the theme's text colour goes back on
-        self.device += escape
+        if codes[0] in ("", "0"):
+            self.device = escape             # a reset AND a colour: only the colour stands
+        else:
+            self.device += escape
         if len(self.device) > 256:           # a device that never resets: keep the latest
             self.device = escape
         return escape

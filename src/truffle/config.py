@@ -11,7 +11,7 @@ import shutil
 import time
 
 from . import CONFIG_NAME, CONFIG_SECTION, INSTALL_DIR, STATE_NAME
-from .theme import NAME_RE as THEME_NAME_RE, saved_theme
+from .theme import NAME_RE as THEME_NAME_RE, saved_theme, theme_exists
 
 # How long TRuffle keeps the password, in minutes from when it was TYPED (D28): THE one
 # number to change for the whole team (truffle.conf: password_lifetime).  600 = one working
@@ -276,7 +276,13 @@ def load_config(args):
 
     # The theme you picked in Ctrl-G beats truffle.conf: the file is the site's default,
     # the state folder holds your choice.  --theme beats both (and is how a pane is told).
-    theme = (args.theme or saved_theme(state_dir) or raw["theme"] or "truffle").lower()
+    # A theme you picked beats truffle.conf - but only while it still exists.  A theme
+    # that was deleted or renamed used to win for ever: every start said "not found" and
+    # the site's `theme =` was ignored for that user from then on.
+    remembered = saved_theme(state_dir)
+    if remembered and not theme_exists(remembered):
+        remembered = ""
+    theme = (args.theme or remembered or raw["theme"] or DEFAULTS["theme"]).lower()
     if not THEME_NAME_RE.match(theme):
         raise ConfigError("theme: '%s' is not a theme name (letters, digits, - and _)" % theme)
 
