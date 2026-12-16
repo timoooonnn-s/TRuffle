@@ -126,15 +126,19 @@ class Screen(object):
             put(scr, y, x0, vl + " " * (bw - 2) + vl, th.win_frame)
             put(scr, y, x0 + 1, " " * (bw - 2), th.win)
         put(scr, y0 + bh - 1, x0, bl + hl * (bw - 2) + br, th.win_frame)
-        put(scr, y0, x0 + 2, " %s " % title, th.win_title)
+        # The subtitle below was fitted to the window and the title was not, though it runs
+        # over the same corner: a window narrower than its own title lost its top-right
+        # corner and wrote across the screen beyond it.
+        head = fit(title, max(0, bw - 5), self.sym["more"]).rstrip()
+        put(scr, y0, x0 + 2, " %s " % head, th.win_title)
         if subtitle:
             # Inside the frame, never over it: a saved device may be named with 64 characters,
             # and the title line then ran over the window's corner and across the screen.
-            room = max(0, bw - 5 - len(title))
+            room = max(0, bw - 5 - len(head))
             shown = fit("%s %s" % (self.sym["sep"], subtitle), room, self.sym["more"]).rstrip()
             if len(shown) < room:
                 shown += " "          # one space before the frame line picks up again
-            put(scr, y0, x0 + 4 + len(title), shown, th.win_frame)
+            put(scr, y0, x0 + 4 + len(head), shown, th.win_frame)
         return y0, x0
 
     def draw_keys(self, y, x, keys, right=None):
@@ -157,7 +161,10 @@ class Screen(object):
     def confirm(self, title, question, detail=()):
         """A y/n window: y means yes, any other key no - a resize just redraws."""
         while True:
-            width = min(72, max(40, self.scr.getmaxyx()[1] - 6))
+            # max(40, ...) won over the screen it had to fit in, so under 46 columns the
+            # window was drawn wider than the terminal, right frame off the edge.  Its
+            # CONTENT was clipped carefully; only the frame was not.
+            width = min(72, max(10, self.scr.getmaxyx()[1] - 6))
             lines = list(textwrap.wrap(question, width - 6)) + [""] + list(detail)
             y0, x0 = self.draw_window(title, "", len(lines) + 4, width)
             for i, line in enumerate(lines):
@@ -245,7 +252,12 @@ class Screen(object):
             head, indent = [[(label, label_attr)]], 2
         else:
             head, indent = [], len(label)
-        chunks = textwrap.wrap(body, max(10, width - indent), break_on_hyphens=False) or [""]
+        # `textwrap` will not wrap below ten columns and hands back lines wider than the
+        # room asked for, so the chunks are cut to it.  Past that there is no honest answer
+        # for a nine-column page; what matters is that the row never leaves it.
+        room = max(1, width - indent)
+        chunks = [chunk[:room] for chunk
+                  in textwrap.wrap(body, max(10, room), break_on_hyphens=False) or [""]]
         if head:
             return head + [[(" " * indent + chunk, body_attr)] for chunk in chunks]
         return ([[(label, label_attr), (chunks[0], body_attr)]]

@@ -76,7 +76,11 @@ def login_dialog(screen, user, local_for=None, error=None, server=None, local_se
     local_device: the same local account, for your devices set to it (D56).
     lifetime: password_lifetime in minutes, for the line that says how long it is kept."""
     entry = [user or "", ""]
-    field = 1 if entry[0] else 0
+    # `field` is an index into `rows`, and NOTHING else.  It used to index `entry` as well,
+    # which held while the two fields happened to be rows 0 and 1; putting a blank between
+    # them moved the password to row 2 and `entry[2]` took TRuffle down with it.  The rows
+    # say which field they are, the way the save window's do.
+    start_on_password, field = bool(entry[0]), None
     which = ("Only the device - not the terminal server in front of it." if local_for
              else "Only the terminal server, not the device behind it." if local_server
              else "Your devices set to local, and consoles that take it." if local_device
@@ -89,9 +93,15 @@ def login_dialog(screen, user, local_for=None, error=None, server=None, local_se
     form = Form(screen, title, subtitle)
     keys = (("Enter", "OK"), ("Tab", "next field"), ("ESC", "cancel"))
     while True:
-        rows = [Entry("Username", entry[0]), Entry("Password", entry[1], mask=True),
-                Err(error), Gap()]
+        # A blank BETWEEN the two fields, as the console window has between its two
+        # choices: run together, a label-and-box on each line reads as one block and the
+        # window looks cramped however much room is around it (user, twice).
+        user_row = Entry("Username", entry[0])
+        pass_row = Entry("Password", entry[1], mask=True)
+        rows = [user_row, Gap(), pass_row, Err(error), Gap()]
         rows += [Note(hint) for hint in login_hints(lifetime, local_for, which)]
+        if field is None or not rows[field].focus:
+            field = rows.index(pass_row if start_on_password else user_row)
         form.draw(rows, field, keys)
         key = screen.read_key(-1)
         if key == "ESC":
@@ -99,15 +109,16 @@ def login_dialog(screen, user, local_for=None, error=None, server=None, local_se
         if key in ("TAB", "BTAB", "UP", "DOWN"):
             field = form.move(key, rows, field)
         elif key == "ENTER":
-            if field == 0:
-                field = 1
+            if rows[field] is user_row:
+                field = rows.index(pass_row)
             elif not valid_user(entry[0]):
-                error, field = "Please enter a valid username.", 0
+                error, field = "Please enter a valid username.", rows.index(user_row)
             else:
                 return entry[0], (entry[1] or None)
         else:
-            edited = edit_field(entry[field], key)
-            entry[field] = entry[field] if edited is None else edited
+            at = 0 if rows[field] is user_row else 1
+            edited = edit_field(entry[at], key)
+            entry[at] = entry[at] if edited is None else edited
 
 
 def save_dialog(screen, address, name, login, user, saved=False, error=None, is_console=lambda name: False):
@@ -129,8 +140,8 @@ def save_dialog(screen, address, name, login, user, saved=False, error=None, is_
         login_row = Pick("Login", login, focus=not console,
                          hint=SAVE_CONSOLE_TEXT if console else SAVE_LOGIN_TEXT[login])
         user_row = Entry("User", entry["user"]) if manual else None
-        rows = [Shown("Address", address), name_row, login_row]
-        rows += ([user_row] if user_row else []) + [Err(error), Gap(), Note(SAVE_NOTE)]
+        rows = [Shown("Address", address), Gap(), name_row, Gap(), login_row]
+        rows += ([Gap(), user_row] if user_row else []) + [Err(error), Gap(), Note(SAVE_NOTE)]
         # rows.index, not a literal 1: the index of the Name row is a fact about the list
         # built three lines up, and a row added above it would have moved the focus to the
         # wrong place without a word.
@@ -266,14 +277,28 @@ def settings_window(screen, rows):
     kept from its END - the log directory is the one value in here that says nothing at
     all when it is cut from the right."""
     scr, th, sym = screen.scr, screen.th, screen.sym
-    room = max(40, scr.getmaxyx()[1] - 6)
+    # max(40, ...) here once won over the screen it had to fit in, and below 36 columns the
+    # window was drawn wider than the terminal with its right frame off the edge.
+    room = max(10, scr.getmaxyx()[1] - 6)
+    # The key column is as wide as the widest key, +1 so the label clears it.  It used to
+    # be a hard-coded 4, and the theme row's key IS four ("<> t"), so that row alone came
+    # out as "<> tTheme" - at every width, 80 and 100 included.
+    key_w = max(len(key) for key, _, _, _ in rows)
+    label_x = 3 + key_w + 1
     # As wide as the longest row needs (paths with $HOME as ~), between 56 and 96 columns,
-    # and never wider than the screen.  3 for the key, 4 + 2 of gaps, 3 of right margin.
+    # and never wider than the screen.  8: the two gaps and the right margin.
     texts = [row_text(value, extra) for _, _, value, extra in rows]
     label_w = min(34, max(len(label) for _, label, _, _ in rows))
-    width = min(room, max(56, min(96, 12 + label_w + max(len(t) for t in texts))))
-    label_w = min(label_w, max(10, width - 12 - 12))      # a narrow screen pays from the labels
-    value_x = 3 + 4 + label_w + 2
+    width = min(room, max(56, min(96, label_x + 8 + label_w + max(len(t) for t in texts))))
+    # A narrow screen pays from the labels.  Every column is then clamped to the window:
+    # a floor that wins over the room actually available is exactly how the frame came to
+    # be drawn through, so there is no floor here that the width cannot overrule.
+    label_x = min(label_x, max(3, width - 5))
+    # The value keeps thirteen columns: with only the frame reserved the labels ate the
+    # column the log path needs, and at thirteen `short_path` can still start its tail at
+    # a folder boundary ("…/logs" rather than "…logs"), which is the whole point of it.
+    label_w = max(0, min(label_w, width - label_x - 15))
+    value_x = min(label_x + label_w + 2, max(0, width - 3))
     budget = max(0, width - value_x - 3)
     note = wrapped("Not saved - put it in truffle.conf to keep it", width - 6)
     if len(rows) + 7 + len(note) - 1 > scr.getmaxyx()[0]:
@@ -281,13 +306,16 @@ def settings_window(screen, rows):
     y0, x0 = screen.draw_window("Settings", "for this TRuffle only", len(rows) + 7 + len(note) - 1, width)
     for i, (key, label, value, extra) in enumerate(rows):
         y = y0 + 2 + i
-        put(scr, y, x0 + 3, key, th.win_key)
-        put(scr, y, x0 + 7, fit(label, label_w, sym["more"]).rstrip(), th.win_label)
+        put(scr, y, x0 + 3, fit(key, max(0, width - 4), sym["more"]), th.win_key)
+        put(scr, y, x0 + label_x, fit(label, label_w, sym["more"]).rstrip(), th.win_label)
         text = row_text(value, extra, max(0, budget - len(value) - 2), sym["more"])
         put(scr, y, x0 + value_x, fit(text, budget, sym["more"]).rstrip(),
             th.win_key if value == "on" else th.win_hint)
     for i, line in enumerate(note):
-        put(scr, y0 + len(rows) + 3 + i, x0 + 3, line, th.win_hint)
+        # fit(): `wrapped` will not wrap below ten columns, so on a narrower window its
+        # lines come back wider than the window and ran past the right frame.
+        put(scr, y0 + len(rows) + 3 + i, x0 + 3,
+            fit(line, max(0, width - 6), sym["more"]).rstrip(), th.win_hint)
     screen.draw_keys(y0 + len(rows) + 4 + len(note), x0 + 3, (("ESC", "close"),), right=x0 + width - 2)
     scr.refresh()
     return screen.read_key(-1)
@@ -320,7 +348,10 @@ def saved_picker(screen, rows, at=0):
             lines = [line for text in SAVED_EMPTY for line in wrapped(text, bw - 6)]
             y0, x0 = screen.draw_window("Yours", "", len(lines) + 5, bw)
             for i, line in enumerate(lines):
-                put(scr, y0 + 2 + i, x0 + 3, line, th.win_label if i == 0 else th.win_hint)
+                # fit(): `wrapped` stops wrapping at ten columns and these then came back
+                # wider than the window, over its right frame.
+                put(scr, y0 + 2 + i, x0 + 3, fit(line, max(0, bw - 6), sym["more"]).rstrip(),
+                    th.win_label if i == 0 else th.win_hint)
             screen.draw_keys(y0 + len(lines) + 3, x0 + 3, (("ESC", "close"),), right=x0 + bw - 2)
             scr.refresh()
             if screen.read_key(-1) != "RESIZE":

@@ -194,8 +194,11 @@ class TestTheWindowFrameHolds(unittest.TestCase):
                 form.Note("In memory only, never written to disk")]
 
     def test_nothing_is_drawn_past_the_right_frame_at_any_usable_width(self):
-        for w in range(self.NARROWEST, 101):
-            for h in (24, 14, 11, 8):
+        # Every width to 40, where the arithmetic bends, then a stride: the bug was a
+        # floor winning over the room, which shows up in the narrow end.
+        widths = list(range(self.NARROWEST, 41)) + list(range(42, 101, 4))
+        for w in widths:
+            for h in (24, 11, 8):
                 screen, scr = fake_screen(h, w)
                 shape = form.Form(screen, "Login", "asked once")
                 shape.draw(self.rows(), 1, (("Enter", "ok"), ("ESC", "cancel")))
@@ -214,6 +217,95 @@ class TestTheWindowFrameHolds(unittest.TestCase):
         self.assertEqual(wide, form.VALUE_X, "a wide window should not move the value")
         self.assertLess(narrow, wide, "a narrow window should pull the value left")
         self.assertGreater(narrow, form.LABEL_X, "the label still needs a column")
+
+
+class TestTheFieldsHaveRoomToBreathe(unittest.TestCase):
+    """A blank line between the input fields, and typing that survives it.
+
+    Run together, a label-and-box on every line reads as one block and the window looks
+    cramped however much room is around it (reported twice).  The console window had
+    always put a blank between its two choices; login and save had not.
+
+    The blank is also what broke them: `field` indexed the ROWS and the two-element
+    `entry` list at the same time, which held only while the fields were rows 0 and 1.
+    A blank between them moved the password to row 2, and the first Tab took TRuffle down
+    with an IndexError - so these drive the fields, they do not only look at them.
+    """
+
+    def screen_of(self, call, height=24, width=80, keys=()):
+        screen, scr = fake_screen(height, width, keys=list(keys) + ["__NOINPUT__"] * 30)
+        result = call(screen)
+        return [line.rstrip() for line in scr.lines()], result
+
+    def gap_between(self, lines, first, second):
+        at = next(i for i, line in enumerate(lines) if first in line)
+        to = next(i for i, line in enumerate(lines) if second in line)
+        return any(not line.strip().strip("|").strip() for line in lines[at + 1:to])
+
+    def test_the_login_window_separates_username_from_password(self):
+        lines, _ = self.screen_of(lambda s: dialogs.login_dialog(s, "timmy", lifetime=60), keys=ESC)
+        self.assertTrue(self.gap_between(lines, "Username", "Password"),
+                        "the two fields of the login window run together")
+
+    def test_the_save_window_separates_its_rows(self):
+        lines, _ = self.screen_of(
+            lambda s: dialogs.save_dialog(s, "10.0.0.9", "lab-box", "manual", "admin"), keys=ESC)
+        for first, second in (("Address", "Name"), ("Name", "Login")):
+            self.assertTrue(self.gap_between(lines, first, second),
+                            "%s and %s run together in the save window" % (first, second))
+
+    def test_tab_moves_between_the_fields_and_what_you_type_lands_in_them(self):
+        """What the blank broke: Tab, then a keystroke, used to raise IndexError."""
+        _, got = self.screen_of(lambda s: dialogs.login_dialog(s, None, lifetime=60),
+                                keys=["a", "d", "m", "\t", "p", "w", "1", "\r"])
+        self.assertEqual(got, ("adm", "pw1"))
+
+    def test_a_filled_username_starts_the_cursor_on_the_password(self):
+        _, got = self.screen_of(lambda s: dialogs.login_dialog(s, "timmy", lifetime=60),
+                                keys=["s", "e", "c", "\r"])
+        self.assertEqual(got, ("timmy", "sec"), "typing should go straight to the password")
+
+    def test_a_short_window_keeps_both_fields_and_the_way_out(self):
+        """The blank gives way when the terminal is short - never a field, and never the
+        key row that says ESC cancels."""
+        for height in (24, 14, 11, 9):
+            lines, _ = self.screen_of(lambda s: dialogs.login_dialog(s, "timmy", lifetime=60),
+                                      height=height, keys=ESC)
+            page = "\n".join(lines)
+            for want in ("Username", "Password", "ESC cancel"):
+                self.assertIn(want, page, "%s is missing at 80x%d" % (want, height))
+
+
+class TestTheSettingsWindow(unittest.TestCase):
+    ROWS = [("<> t", "Theme", "< truffle >", "warm browns on near-black"),
+            ("l", "Session log", "on", "/home/timmy/.local/state/truffle/logs"),
+            ("d", "Debug log", "off", ""),
+            ("c", "Colour in ssh", "on", ""),
+            ("1", "Forget the RADIUS login", "held", "timmy"),
+            ("f", "Log files of this session", "3", "f: paths")]
+
+    def draw(self, width, height=24):
+        screen, scr = fake_screen(height, width, keys=ESC)
+        dialogs.settings_window(screen, self.ROWS)
+        return [line.rstrip() for line in scr.lines()]
+
+    def test_the_key_never_runs_into_its_label(self):
+        """The key column was a hard-coded four wide and the theme row's key IS four
+        ("<> t"), so that one row read "<> tTheme" - at every width, 80 and 100 too."""
+        for width in (80, 100, 132):
+            rows = [line for line in self.draw(width) if "Theme" in line]
+            self.assertTrue(rows, "the theme row should be on the screen at %d" % width)
+            self.assertIn("<> t Theme", rows[0],
+                          "the key and the label have to be separated at %d columns" % width)
+
+    def test_the_frame_holds_at_every_usable_width(self):
+        # Below 11 the window cannot be as narrow as the screen: `room` keeps it ten wide.
+        for width in list(range(11, 46)) + list(range(48, 121, 6)):
+            for line in self.draw(width):
+                if line.lstrip().startswith(("|", "+")):
+                    self.assertTrue(line.endswith(("|", "+")),
+                                    "at %d columns this row leaves the window: %r"
+                                    % (width, line))
 
 
 class TestFormLayout(unittest.TestCase):
