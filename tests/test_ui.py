@@ -11,7 +11,7 @@ import types
 import unittest
 
 import support
-from support import SRC, FakeWin, TempDir, args
+from support import ROOT, SRC, FakeWin, TempDir, args
 from truffle import config, credentials, inventory, results, state, tmux
 from truffle.results import Results
 from truffle import theme as apptheme
@@ -152,19 +152,25 @@ class TestTheGroupKey(unittest.TestCase):
         self.assertNotIn(keys.GROUP_KEY, taken)
 
     def test_no_screen_still_names_the_old_key(self):
-        import truffle
-        root = os.path.dirname(os.path.dirname(os.path.abspath(truffle.__file__)))
-        src = os.path.join(root, "truffle")
         stale = []
-        for folder, _, names in os.walk(src):
-            for name in names:
+        for folder, _, names in os.walk(os.path.join(ROOT, "src", "truffle")):
+            for name in sorted(names):
                 if name.endswith(".py"):
-                    path = os.path.join(folder, name)
-                    with open(path, encoding="utf-8") as f:
+                    with open(os.path.join(folder, name), encoding="utf-8") as f:
                         for number, line in enumerate(f, 1):
                             if "^P" in line:
                                 stale.append("%s:%d" % (name, number))
         self.assertEqual(stale, [], "these still name the old group key: %s" % ", ".join(stale))
+
+    def test_the_manual_names_the_key_that_works(self):
+        """The README is a screen too.  Scanning only src/ let the manual go on telling
+        people to press Ctrl-P for three releases' worth of readers - found by grepping
+        the tree by hand AFTER the test above passed, which is the whole lesson."""
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            manual = f.read()
+        self.assertNotIn("Ctrl-P", manual, "the manual still names the old group key")
+        self.assertNotIn("^P", manual, "the manual still names the old group key")
+        self.assertIn("Ctrl-" + keys.GROUP_KEY[-1], manual, "the manual should name the key")
 
 
 class TestTheTextPagesFit(TempDir):

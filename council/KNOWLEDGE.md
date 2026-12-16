@@ -160,8 +160,14 @@ physical screen and repaints every cell.
   them and curses never sees them. A shortcut bound to `^O` silently does nothing.
 - Also unusable: `^S`/`^Q` (flow control - `^S` freezes the terminal), `^C` (intr), `^Z` (susp),
   `^D` (eof), `^\` (quit), and `^H`/`^I`/`^M` (which are Backspace/Tab/Enter).
-- Free and safe, and why the settings page is on `Ctrl-G`: `^G`, `^A`, `^N`, `^P`, `^X`, `^Y`.
+- Free and safe, and why the settings page is on `Ctrl-G`: `^G`, `^A`, `^E`, `^N`, `^X`, `^Y`.
   Avoid `^B` as well - tmux eats it as its prefix when TRuffle runs inside tmux.
+- The tty is not the only thing in the way: the TERMINAL EMULATOR takes keys first, and it
+  is not listed in any termios table. `^P` was on this list until Tabby was found to bind
+  its own profile-selector to it, so the key never reached TRuffle at all - the groups key
+  moved to `^E` (2026-12-16). A key being free of the tty says nothing about PuTTY, Tabby
+  or Windows Terminal, and there is no way to ask them, so the group key is one constant
+  (`GROUP_KEY`) rather than twenty strings.
 
 ### Pane timestamps, the hard way (2026-10-04)
 A tmux pane reporting a failed login writes its timestamp into the shared state directory. Written as

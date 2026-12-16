@@ -183,7 +183,7 @@ From top to bottom:
 | `ESC` | step by step: 1. clears the search, 2. cancels a running ping, 3. clears the marks. The footer says which step is next |
 | `Tab` / `Shift-Tab` | mark / unmark a device for [several at once](#several-devices-at-once-tmux) (`+`). Marks survive a new search; `is:marked` lists them |
 | `Ctrl-A` | mark **every device the search shows** - press it again to unmark them. Marks from other searches stay. An address you typed is not marked (`Ctrl-N` saves it first), like with `Tab` |
-| `Ctrl-P` | **what you saved**: your [groups](#groups) and [your own devices](#devices-that-are-not-in-the-list) in one window (`Enter` shows one, `Del` forgets it). With 2+ marked: save them as a group |
+| `Ctrl-E` | **what you saved**: your [groups](#groups) and [your own devices](#devices-that-are-not-in-the-list) in one window (`Enter` shows one, `Del` forgets it). With 2+ marked: save them as a group |
 | `Ctrl-N` | on an address you typed: [save it](#devices-that-are-not-in-the-list) to your own list, with its login (radius / local / manual). On one of yours (`*`): change its name and login, or `Ctrl-D` forgets it (asks first) |
 | `Ctrl-T` | back into the running [tmux session](#several-devices-at-once-tmux) |
 | `Ctrl-b [` | in a tmux pane: [scroll back / copy](#scrolling-back-and-copying-in-a-pane) — tmux keeps that history, your terminal's scrollbar cannot reach it |
@@ -364,7 +364,7 @@ panes that did get in.
 
 ### Groups
 
-The same handful of devices every day? **Mark them** (in the order you want the panes), press **`Ctrl-P`**
+The same handful of devices every day? **Mark them** (in the order you want the panes), press **`Ctrl-E`**
 and give the group a name.
 
 **Your groups are rows of the list.** Type **`@`** and every one of them is there; type part of a name and
@@ -386,7 +386,7 @@ no longer in the list is named and left out; the others still open.
 - `@name` is also a **filter on devices** like any other term, which is what more than one word makes it:
   `@core-ber ping:down`, `-@core-ber`.
 
-**`Ctrl-P`** with nothing marked lists **everything you saved** - your groups (`@`) and your own devices
+**`Ctrl-E`** with nothing marked lists **everything you saved** - your groups (`@`) and your own devices
 (`*`) in one window. Pick one with the arrows and `Enter` to put it in the search; `Del` forgets what is
 selected (both ask first). Saving a group under an existing name asks before it replaces it.
 
