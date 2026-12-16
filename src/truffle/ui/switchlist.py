@@ -25,7 +25,7 @@ class SwitchList(object):
         # device key -> True, in the order you marked them.  A dict, not a set: the order
         # decides the pane order, and marks survive a new search (see marked_devices).
         self.marked = {}
-        self.groups = {}              # your groups: name -> [device key, ...] (^P, @name)
+        self.groups = {}              # your groups: name -> [device key, ...] (^E, @name)
 
     # -- loading ----------------------------------------------------------------
 

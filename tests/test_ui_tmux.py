@@ -924,16 +924,16 @@ class UiSmokeTest(TmuxHarness):
                         lambda: self.sync(session), "on")
 
     def test_a_saved_group_opens_its_devices_again(self):
-        """Review 2026-12-06: ^P saves the marked devices as a group; ^P without marks
+        """Review 2026-12-06: ^E saves the marked devices as a group; ^E without marks
         lists what you saved (2026-12-08: else nobody finds it), Enter there brings one
         back and Enter again opens them all in tmux - without marking them."""
-        self.wait_for("^P yours")                        # always in the footer
+        self.wait_for("^E yours")                        # always in the footer
         self.keys("fake", literal=True)
         self.keys("Tab")
         self.keys("Tab")
         self.wait_for("2 marked")
-        self.wait_for("^P save group")
-        self.keys("C-p")
+        self.wait_for("^E save group")
+        self.keys("C-e")
         self.wait_for("Save group")
         self.keys("pair", literal=True)
         self.keys("Enter")
@@ -941,7 +941,7 @@ class UiSmokeTest(TmuxHarness):
         self.keys("C-u")
         self.keys("Escape")                              # the marks go
         self.keys("Escape")
-        self.keys("C-p")
+        self.keys("C-e")
         self.wait_for("1 group")
         self.wait_for("@pair")
         self.keys("Enter")
@@ -965,7 +965,7 @@ class UiSmokeTest(TmuxHarness):
             self.keys(device, literal=True)
             self.keys("Tab")
         self.wait_for("%d marked" % len(devices))
-        self.keys("C-p")
+        self.keys("C-e")
         self.wait_for("Save group")
         self.keys(name, literal=True)
         self.keys("Enter")
@@ -1022,7 +1022,7 @@ class UiSmokeTest(TmuxHarness):
 
     def test_the_saved_list_finds_your_own_devices_too(self):
         """User, 2026-12-08: what you saved has to be findable without knowing it is
-        there.  ^N saved a device, and ^P is the one key that lists it - `is:saved` only
+        there.  ^N saved a device, and ^E is the one key that lists it - `is:saved` only
         worked if you remembered it."""
         self.keys("10.99.0.11", literal=True)
         self.wait_for("not in the list")
@@ -1032,28 +1032,28 @@ class UiSmokeTest(TmuxHarness):
         self.keys("Enter")
         self.wait_for("Saved lab-box")
         self.keys("C-u")
-        self.keys("C-p")
+        self.keys("C-e")
         self.wait_for("1 device")
         self.wait_for("*lab-box")                        # the mark the device list uses
         self.wait_for("10.99.0.11")
         self.keys("Enter")                               # Enter puts it in the search
         self.wait_for("lab-box")
-        self.keys("C-p")
+        self.keys("C-e")
         self.keys("DC")                                  # Del forgets it, same question as ^N ^D
         self.wait_for("Forget saved device")
         self.keys("y")
         self.wait_for("Nothing saved yet")
 
     def test_the_saved_list_explains_itself_and_deletes(self):
-        """^P with nothing saved says how to save something; Del deletes one (asks)."""
-        self.keys("C-p")
+        """^E with nothing saved says how to save something; Del deletes one (asks)."""
+        self.keys("C-e")
         self.wait_for("Nothing saved yet")
         self.keys("Escape")
         self.keys("fake", literal=True)
         self.keys("Tab")
         self.keys("Tab")
         self.wait_for("2 marked")
-        self.keys("C-p")
+        self.keys("C-e")
         self.wait_for("Save group")
         self.keys("pair", literal=True)
         self.keys("Enter")
@@ -1061,7 +1061,7 @@ class UiSmokeTest(TmuxHarness):
         self.keys("C-u")
         self.keys("Escape")
         self.keys("Escape")
-        self.keys("C-p")
+        self.keys("C-e")
         self.wait_for("1 group")
         self.keys("DC")
         self.wait_for("Delete the group @pair?")

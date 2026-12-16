@@ -73,9 +73,9 @@ class ListView(object):
             right = "%d marked %s %s" % (len(lst.marked), sym["sep"], right)
         if self.panes.mine:
             right = "%d tmux %s %s" % (len(self.panes.mine), sym["sep"], right)
-        # ^P always shows: what nobody can find does not get used (user, 2026-12-08)
+        # ^E always shows: what nobody can find does not get used (user, 2026-12-08)
         hints = [("Enter", "run"), (sym["lr"], "command"), ("Tab", "mark"),
-                 ("^P", "save group" if len(lst.marked) >= 2 else "yours"), ("^A", "all"),
+                 ("^E", "save group" if len(lst.marked) >= 2 else "yours"), ("^A", "all"),
                  ("^G", "settings"), ("^C", "quit")]
         if self.panes.mine:
             hints[4:4] = [("^T", "back to tmux"), ("^K", "close tmux")]
@@ -155,8 +155,8 @@ class ListView(object):
                 text, attr = lst.load_error, th.err
             elif lst.devices and lst.query.strip().startswith("@") and len(lst.query.split()) == 1:
                 text, attr = ("No group '%s'  %s  %s" % (
-                    lst.query.strip(), sym["sep"], "^P lists yours: " + "  ".join("@" + n for n in lst.groups)
-                    if lst.groups else "mark 2+ devices with Tab, then ^P saves them as one"), th.placeholder)
+                    lst.query.strip(), sym["sep"], "^E lists yours: " + "  ".join("@" + n for n in lst.groups)
+                    if lst.groups else "mark 2+ devices with Tab, then ^E saves them as one"), th.placeholder)
             elif lst.devices:
                 hint = field_hint(lst.query, lst.fields)
                 text, attr = "No device matches '%s'  %s  %s" % (

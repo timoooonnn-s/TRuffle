@@ -321,12 +321,12 @@ def settings_window(screen, rows):
     return screen.read_key(-1)
 
 
-GROUP_NOTE = "^P lists what you saved; @name in the search finds a group too. Enter opens them all in tmux."
+GROUP_NOTE = "^E lists what you saved; @name in the search finds a group too. Enter opens them all in tmux."
 # What `saved_picker` says when you have saved nothing at all: the two ways to put
 # something in it, because an empty window that only says "empty" teaches nobody.
 SAVED_EMPTY = ("Nothing saved yet.", "",
                "A group is a set of devices you open together, one tmux pane each:",
-               "mark 2 or more with Tab, then ^P.",
+               "mark 2 or more with Tab, then ^E.",
                "",
                "A device of your own is an address that is not in the list:",
                "type it in the search, then ^N.")
@@ -335,7 +335,7 @@ SAVED_MARKS = {"group": "@", "device": "*"}
 
 
 def saved_picker(screen, rows, at=0):
-    """^P with no marks: what you saved - your groups (@) and your own devices (*), in
+    """^E with no marks: what you saved - your groups (@) and your own devices (*), in
     one window, because neither was findable without knowing it was there (user,
     2026-12-08).  rows: [(kind, name, detail), ...], kind "group" or "device".  Returns
     ("open" | "delete", kind, name), or None on ESC."""
@@ -391,7 +391,7 @@ def saved_picker(screen, rows, at=0):
 
 
 def group_dialog(screen, devices, name="", existing=(), error=None):
-    """Save the marked devices as a group (^P): ask its name.  devices: their names
+    """Save the marked devices as a group (^E): ask its name.  devices: their names
     in pane order; existing: the groups you have.  Returns the name, or None on ESC."""
     form = Form(screen, "Save group", "%d devices, in this pane order" % len(devices))
     while True:

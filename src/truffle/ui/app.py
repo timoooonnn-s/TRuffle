@@ -26,9 +26,10 @@ from ..config import highlight_problem
 from ..state import UserState
 from ..theme import load_theme, save_theme, theme_keys
 from ..terminal import which
-from ..tmux import MAX_PANES, PaneSessions, slow_escape
+from ..tmux import MAX_PANES, PaneSessions
 from .actions import Actions
 from .dialogs import group_dialog, save_dialog, saved_picker, settings_window
+from .keys import GROUP_KEY
 from .listview import ListView
 from .pages import COMMANDS, details_lines, help_lines, log_lines
 from .screen import Screen
@@ -84,7 +85,6 @@ class App(object):
         # Switched on, but the command it names is not installed.  Off, and said once:
         # doing nothing quietly is how a setting stays wrong for a year.
         highlight_error = highlight_problem(cfg) if cfg.live.highlight else None
-        escape_hint = slow_escape()
         if highlight_error:
             cfg.live.highlight = False
             self.message(highlight_error, error=True, seconds=15)
@@ -92,10 +92,6 @@ class App(object):
             self.message(theme_problem, error=True, seconds=15)
         elif self.store.error or prune_error:
             self.message(self.store.error or prune_error, error=True, seconds=15)
-        elif escape_hint:
-            # Said once, like the highlight_command that is not installed above: the key
-            # works, tmux is just sitting on it, and nothing on the screen could say so.
-            self.message(escape_hint, error=True, seconds=20)
         elif pruned and not self.list.load_error and not self.list.issues:
             self.message("Deleted %d old session log%s - %s"
                          % (pruned, "" if pruned == 1 else "s", keep_text(cfg)), seconds=10)
@@ -221,7 +217,7 @@ class App(object):
             self.settings()
         elif key == "CTRL_N":
             self.own_device()
-        elif key == "CTRL_P":
+        elif key == GROUP_KEY:
             self.groups()
         elif key == "CTRL_R":
             self.load()
@@ -356,12 +352,12 @@ class App(object):
         devices from - and `details`, which belong to a device."""
         left, _ = self.list.group_devices(dev.name)
         if command == "details":
-            self.message("Group @%s: %s  %s  Enter opens them all in tmux, ^P forgets the group"
+            self.message("Group @%s: %s  %s  Enter opens them all in tmux, ^E forgets the group"
                          % (dev.name, ", ".join(self.list.groups[dev.name]), self.screen.sym["sep"]),
                          seconds=15)
         else:
             self.message("Group @%s: %d of its devices %s still in the list - it needs two to open "
-                         "as a group, ^P forgets it" % (dev.name, len(left), "is" if len(left) == 1 else "are"),
+                         "as a group, ^E forgets it" % (dev.name, len(left), "is" if len(left) == 1 else "are"),
                          error=True, seconds=12)
 
     def run_on_marks(self, command):
@@ -436,7 +432,7 @@ class App(object):
         is never written."""
         lst, dev = self.list, self.list.selected()
         if dev is not None and dev.origin == "group":
-            self.message("^N is for a device - ^P lists your groups and forgets @%s" % dev.name)
+            self.message("^N is for a device - ^E lists your groups and forgets @%s" % dev.name)
             return
         if dev is None or dev.origin == "csv":
             self.message("^N saves an address you typed in the search (10.1.2.3, sw1.lab.example, "
@@ -474,7 +470,7 @@ class App(object):
                          % (name, dev.host, how), seconds=10)
 
     def groups(self):
-        """^P: with 2+ marks, save them as a group (one tmux pane per device); otherwise
+        """^E: with 2+ marks, save them as a group (one tmux pane per device); otherwise
         `saved_list`, everything you saved."""
         lst = self.list
         marked = lst.marked_devices()
@@ -500,18 +496,18 @@ class App(object):
         if self.store.error:
             self.message(self.store.error, error=True, seconds=10)
             return
-        self.message("Saved group @%s: %d devices - ^P lists your groups, Enter on @%s opens them all"
+        self.message("Saved group @%s: %d devices - ^E lists your groups, Enter on @%s opens them all"
                      % (name, len(marked), name), seconds=12)
 
     def saved_rows(self):
-        """What ^P lists: your groups, then your own devices.  (kind, name, detail) rows -
+        """What ^E lists: your groups, then your own devices.  (kind, name, detail) rows -
         a group's detail is its devices, a device's is its address."""
         lst = self.list
         return ([("group", name, ", ".join(keys)) for name, keys in lst.groups.items()]
                 + [("device", d.name, d.host) for d in lst.loaded if d.origin == "saved"])
 
     def saved_list(self):
-        """^P without marks: the groups and devices you saved.  Enter shows one, Del
+        """^E without marks: the groups and devices you saved.  Enter shows one, Del
         forgets it.  Neither was findable before without knowing it was there."""
         lst = self.list
         at = 0

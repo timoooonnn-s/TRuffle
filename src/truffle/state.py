@@ -6,7 +6,7 @@
     authfail    time TAB host (from a tmux pane)
     saved       host TAB name TAB login [TAB user]   (your own devices: D55, D56;
                 host TAB name [TAB user] from 2.4.0 = radius, or manual as that user)
-    groups      name TAB device key TAB device key ...   (your groups, ^P; called
+    groups      name TAB device key TAB device key ...   (your groups, ^E; called
                 `layouts` up to 2.7.2, which is still read until `groups` exists)
 
 All TRuffle windows and tmux panes write here, so each read-change-write holds a lock (D45).

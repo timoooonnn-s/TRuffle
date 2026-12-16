@@ -223,7 +223,7 @@ def alternatives(token, fields):
 # -- the whole query -----------------------------------------------------------
 
 def group_term(name, groups):
-    """@name: the devices of that group (^P).  An unknown name finds none."""
+    """@name: the devices of that group (^E).  An unknown name finds none."""
     members = set(k.lower() for k in (groups or {}).get(name, ()))
     return lambda d: d.key.lower() in members
 

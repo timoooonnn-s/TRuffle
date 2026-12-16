@@ -73,7 +73,7 @@ def fit_hints(hints, room, gap, marker=0):
     kept free for the sign that some are missing - charged only when some are.
 
     Dropping from the END is what the footer used to do, and it silently swallowed `^C
-    quit` the moment `^P` was added (user, 2026-12-08)."""
+    quit` the moment the group key was added (user, 2026-12-08)."""
     hints = list(hints)
 
     def width(some):

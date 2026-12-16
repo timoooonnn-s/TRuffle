@@ -13,7 +13,7 @@ from truffle.results import PING_UP, WAIT, Results
 
 
 class TestLayouts(TempDir):
-    """Groups (^P, review 2026-12-06): a name for devices, in pane order."""
+    """Groups (^E, review 2026-12-06): a name for devices, in pane order."""
 
     def test_save_replace_forget(self):
         st = state.UserState(os.path.join(self.tmp, "st"))

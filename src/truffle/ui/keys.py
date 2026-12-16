@@ -9,6 +9,14 @@ import re
 
 from ..inventory import CONTROL_CHARS
 
+# The group / "profiles" key.  NOT Ctrl-P: Tabby binds its own profile-selector there,
+# so the key never reaches TRuffle at all (user, 2026-12-16).  Ctrl-E is free of every
+# other claim on a control key - curses.wrapper puts the terminal in CBREAK, where the
+# tty still eats Ctrl-O (VDISCARD) and Ctrl-V (VLNEXT) and Ctrl-S/Ctrl-Q are flow
+# control, while Ctrl-B is tmux's own prefix and Ctrl-C/Z are signals.
+GROUP_KEY = "CTRL_E"
+GROUP_LABEL = "^" + GROUP_KEY[-1]     # what the screens call it
+
 MAX_PASTE = 512
 HUGE_PASTE = 1 << 20                  # hard stop: a terminal that never sends the end marker
 

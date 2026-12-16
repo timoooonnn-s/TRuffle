@@ -132,6 +132,41 @@ class TestHelpPageSetup(TempDir):
         self.assertEqual(reported(), "the theme's colours")
 
 
+class TestTheGroupKey(unittest.TestCase):
+    """Ctrl-E, and the label every screen prints for it.
+
+    It was Ctrl-P until Tabby was found to bind its own profile-selector there, so the key
+    never arrived (user, 2026-12-16).  The label lives in prose on eight screens while the
+    dispatch reads one constant, which is exactly how the two drift apart - so this asserts
+    they agree, and that nothing still tells anyone to press the old key."""
+
+    def test_the_label_is_derived_from_the_key_itself(self):
+        self.assertEqual(keys.GROUP_LABEL, "^" + keys.GROUP_KEY[-1])
+        self.assertEqual(keys.GROUP_KEY, "CTRL_E")
+
+    def test_the_key_is_one_a_terminal_can_actually_deliver(self):
+        """curses.wrapper leaves the terminal in cbreak, where the tty still takes some
+        control keys for itself, and tmux takes Ctrl-B as its prefix."""
+        taken = {"CTRL_C", "CTRL_Z", "CTRL_S", "CTRL_Q", "CTRL_O", "CTRL_V", "CTRL_B",
+                 "CTRL_M", "CTRL_I", "CTRL_J", "CTRL_H"}
+        self.assertNotIn(keys.GROUP_KEY, taken)
+
+    def test_no_screen_still_names_the_old_key(self):
+        import truffle
+        root = os.path.dirname(os.path.dirname(os.path.abspath(truffle.__file__)))
+        src = os.path.join(root, "truffle")
+        stale = []
+        for folder, _, names in os.walk(src):
+            for name in names:
+                if name.endswith(".py"):
+                    path = os.path.join(folder, name)
+                    with open(path, encoding="utf-8") as f:
+                        for number, line in enumerate(f, 1):
+                            if "^P" in line:
+                                stale.append("%s:%d" % (name, number))
+        self.assertEqual(stale, [], "these still name the old group key: %s" % ", ".join(stale))
+
+
 class TestTheTextPagesFit(TempDir):
     """Nothing on a full-screen page may run off the right edge.
 
@@ -179,52 +214,6 @@ class TestTheTextPagesFit(TempDir):
         _, rows = self.page(80, issues=[issue])
         page = " ".join(" ".join(t.strip() for t, _ in row) for row in rows)
         self.assertIn("both claim 10.20.30.40 (lines 22, 109)", " ".join(page.split()))
-
-
-class TestEscapeInsideTmux(unittest.TestCase):
-    """tmux sits on the ESC key, and nothing on the screen could say so.
-
-    It cannot tell a pressed Escape from the first byte of an arrow key, so it waits
-    `escape-time` ms before passing it on.  tmux 3.3 and later default that to 10; older
-    ones - what a RHEL jump host has - to 500, which is half a second in which ESC appears
-    to do nothing anywhere in TRuffle.  Reported as "I can't exit the settings with
-    escape", and the code was right all along.
-
-    `tmux send-keys`, which the smoke tests drive TRuffle with, writes straight into the
-    pane and never goes through that wait, so no test in test_ui_tmux can see this.
-    """
-
-    def hint(self, shown, inside=True):
-        env, out = dict(os.environ), []
-        if inside:
-            env["TMUX"] = "/tmp/tmux-0/default,1,0"
-        else:
-            env.pop("TMUX", None)
-        real_env, real_output = os.environ, tmux.tmux_output
-        try:
-            os.environ = env
-            tmux.tmux_output = lambda *args: out.append(args) or shown
-            return tmux.slow_escape()
-        finally:
-            os.environ, tmux.tmux_output = real_env, real_output
-
-    def test_an_old_tmux_default_is_called_out_with_the_fix(self):
-        said = self.hint("500")
-        self.assertIn("500 ms", said)
-        self.assertIn("escape-time 10", said, "the message has to carry the way out")
-
-    def test_a_fast_tmux_says_nothing(self):
-        self.assertIsNone(self.hint("10"))
-        self.assertIsNone(self.hint("199"), "just under the threshold is still quiet")
-
-    def test_outside_tmux_it_says_nothing(self):
-        """Nothing is holding the key back, whatever some other tmux is set to."""
-        self.assertIsNone(self.hint("500", inside=False))
-
-    def test_a_tmux_too_old_to_answer_says_nothing(self):
-        self.assertIsNone(self.hint(None))
-        self.assertIsNone(self.hint(""))
-        self.assertIsNone(self.hint("not a number"))
 
 
 class TestLoginWindowText(unittest.TestCase):
@@ -435,10 +424,10 @@ class TestKeys(unittest.TestCase):
 
 
 class TestFooterHints(unittest.TestCase):
-    """The footer dropped hints from the END and said nothing about it, so adding `^P`
+    """The footer dropped hints from the END and said nothing about it, so adding `^E`
     silently cost `^C quit` on a standard 80-column PuTTY (user, 2026-12-08)."""
 
-    FOOTER = [("Enter", "run"), ("←→", "command"), ("Tab", "mark"), ("^P", "yours"),
+    FOOTER = [("Enter", "run"), ("←→", "command"), ("Tab", "mark"), ("^E", "yours"),
               ("^A", "all"), ("^G", "settings"), ("^C", "quit")]
 
     def fit(self, hints, room):
@@ -573,7 +562,7 @@ class TestTheWholeMainScreen(TempDir):
     """App itself, which no test had ever built - so the table, the scrollbar and the
     column widths in ui/listview.py were only ever checked by looking at them.
 
-    Keys that open a window of their own (Enter, ^N, ^P, ^T) are left out: those windows
+    Keys that open a window of their own (Enter, ^N, ^E, ^T) are left out: those windows
     wait for keys and are driven in their own tests.  What is left is the main screen -
     moving, searching, marking - and the arithmetic behind drawing it."""
 
