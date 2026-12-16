@@ -162,6 +162,13 @@ physical screen and repaints every cell.
   `^D` (eof), `^\` (quit), and `^H`/`^I`/`^M` (which are Backspace/Tab/Enter).
 - Free and safe, and why the settings page is on `Ctrl-G`: `^G`, `^A`, `^E`, `^N`, `^X`, `^Y`.
   Avoid `^B` as well - tmux eats it as its prefix when TRuffle runs inside tmux.
+- `^T` is `VSTATUS` on BSD and macOS and IS an `IEXTEN` special, so it looks like it
+  belongs with `^O` and `^V` above - but it is NOT eaten, and the reattach key on `^T` is
+  safe (checked 2026-12-16, both with a bare pty and in a real tmux pane, since the
+  kernel's status handling hangs off a controlling terminal and a foreground process group
+  that a bare `openpty()` has neither of). Darwin does not consume the byte; Linux has no
+  `VSTATUS` at all. Being in the termios table is not the same as being swallowed - check
+  before giving up a key. `test_ui_tmux` now covers `^T`, which had no test until then.
 - The tty is not the only thing in the way: the TERMINAL EMULATOR takes keys first, and it
   is not listed in any termios table. `^P` was on this list until Tabby was found to bind
   its own profile-selector to it, so the key never reached TRuffle at all - the groups key

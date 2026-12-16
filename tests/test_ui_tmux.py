@@ -923,6 +923,21 @@ class UiSmokeTest(TmuxHarness):
         self.wait_until("sync stayed off after the refused pane went",
                         lambda: self.sync(session), "on")
 
+    def test_the_reattach_key_arrives_at_all(self):
+        """^T, which had no test of its own until the key audit of 2026-12-16.
+
+        It is worth one: `^T` is VSTATUS on BSD and macOS, an IEXTEN special of exactly
+        the kind the tty DOES swallow in cbreak - `^O` (VDISCARD) and `^V` (VLNEXT) never
+        reach curses at all, which is why no shortcut may use them.  A bare openpty()
+        says `^T` survives, but the kernel's status handling hangs off a controlling
+        terminal and a foreground process group, which such a pty has neither of; a real
+        tmux pane has both.  With no session open ^T only prints, so this proves the key
+        arrived without touching anything.
+        """
+        self.wait_for("^E yours")                        # the screen is up
+        self.keys("C-t")
+        self.wait_for("No open tmux session")
+
     def test_a_saved_group_opens_its_devices_again(self):
         """Review 2026-12-06: ^E saves the marked devices as a group; ^E without marks
         lists what you saved (2026-12-08: else nobody finds it), Enter there brings one
