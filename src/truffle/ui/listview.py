@@ -138,14 +138,15 @@ class ListView(object):
                 break                                  # those rows are the first ones (refilter)
             widths = ([max(n, min(40, len(c))) for n, c in zip(widths, row.cells)]
                       + widths[len(row.cells):])
-        widths = fit_widths(widths, w - TABLE_X - 3 - 2 * (len(widths) - 1))
+        widths = self.status_widths(widths)
+        drawn = [i for i, width in enumerate(widths) if width > 0]
+        widths = fit_widths(widths, w - TABLE_X - 3 - 2 * (len(drawn) - 1))
         labels = [label for _, label in lst.columns] + [label for label, _, _ in STATUS_COLUMNS]
         x = TABLE_X
-        for i, label in enumerate(labels):
-            label = label.upper()
-            put(scr, y_head, x, fit(label, widths[i], sym["more"]), th.head)
+        for i in drawn:
+            put(scr, y_head, x, fit(labels[i].upper(), widths[i], sym["more"]), th.head)
             x += widths[i] + 2
-        put(scr, y_head + 1, TABLE_X, sym["hline"] * (sum(widths) + 2 * (len(widths) - 1)), th.rule)
+        put(scr, y_head + 1, TABLE_X, sym["hline"] * max(0, x - TABLE_X - 2), th.rule)
 
         y_body = y_head + 2
         self.body_h = body_h = max(1, h - 2 - y_body)
@@ -170,6 +171,25 @@ class ListView(object):
             self.draw_row(y_body + row, w, d, widths, self.top + row == lst.cursor, now)
         if len(lst.view) > body_h:
             self.draw_scrollbar(y_body, body_h, w)
+
+    def status_widths(self, widths):
+        """PING and SSH keep their width only while they have something to say.  Empty,
+        they give it up to the columns that do.
+
+        They are a fixed 10 and 12 wide, and `fit_widths` shrinks whatever column is
+        WIDEST - which is the name.  At 80 columns the table has 61 to divide and wants
+        75, so the two of them held 22 of it to show nothing, and every ab-??-s??-??
+        name came out as "ab-01-s\u2026": the same eight characters on every row, with the
+        switch number and the unit - the only parts that tell two of them apart - inside
+        the ellipsis (user, 2026-12-16).  Dropped, they hand back 26 columns with the
+        gaps, and the names fit whole.
+
+        A batch ping writes "wait" for every host before it tries any of them, so the
+        column comes back as the ping starts, not when the first result lands.
+        """
+        n = len(self.list.columns)
+        return list(widths[:n]) + [width if self.results.any_of(kind, self.list.view) else 0
+                                   for width, kind in zip(widths[n:], KINDS)]
 
     def scroll_to_cursor(self):
         lst, body_h = self.list, self.body_h
@@ -214,8 +234,10 @@ class ListView(object):
             if room:
                 put(scr, y, at, fit(hint, room, sym["more"]), th.age_sel if sel else th.hint)
         for k, kind in enumerate(KINDS):
-            state = self.results.get(kind, d.host)
             width = widths[len(d.cells) + k]
+            if not width:                          # dropped: nothing in this column to show
+                continue
+            state = self.results.get(kind, d.host)
             if state:
                 word, age, stale = status_cell(state, self.results.taken(kind, d.host), now, width, sym["dot"])
                 put(scr, y, x, fit(word, width), th.status(state, sel, stale))

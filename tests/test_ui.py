@@ -588,6 +588,70 @@ class TestTheWholeMainScreen(TempDir):
                                     % (csv, os.path.join(self.tmp, "state")))
         return config.load_config(args(config=conf))
 
+    def status_config(self):
+        """The real shape of a site list: five columns, and ??-??-s00-?? names that need
+        every one of their twelve characters."""
+        lines = ["ab-%02d-s%02d-%02d;10.100.200.%d;site-ab;Switch ab %02d;VSP4900"
+                 % (i, i, i, i, i) for i in range(1, 12)]
+        csv = self.write("status.csv",
+                         "Name;IP;subnet;aliases;comment\n" + "\n".join(lines) + "\n")
+        conf = self.write("status.conf",
+                          "[truffle]\ndata = %s\nstate_dir = %s\n"
+                          "columns = Name, IP, subnet, aliases:Alias, comment\n"
+                          % (csv, os.path.join(self.tmp, "state")))
+        return config.load_config(args(config=conf))
+
+    def test_an_empty_status_column_does_not_shorten_the_names(self):
+        """PING and SSH are a fixed 10 and 12 wide, and fit_widths shrinks whatever column
+        is WIDEST - which is the name.  At 80 columns the table has 61 to divide and the
+        columns want 77, so the two of them held 22 of it to show nothing at all and every
+        name came out as "ab-01-s\u2026": the same eight characters on every row, with the
+        switch number and the unit - the only parts that tell two of them apart - inside
+        the ellipsis (user, 2026-12-16)."""
+        cfg = self.status_config()
+        with support.fake_app(cfg, 24, 80) as (app, scr):
+            app.draw()
+            text = scr.text()
+            self.assertNotIn("PING", text)         # nothing to say, so it takes no width
+            self.assertNotIn("SSH", text)
+            for dev in app.list.devices:
+                self.assertIn(dev.name, text,
+                              "%s was cut at 80 columns: %r"
+                              % (dev.name, scr.row_with(dev.name[:7])))
+
+    def test_a_result_brings_its_column_back(self):
+        """The width is given up, not thrown away: one result and the column is drawn
+        again.  A batch ping writes "wait" for every host before it tries any of them, so
+        this happens as the ping starts, not when the first answer lands."""
+        cfg = self.status_config()
+        with support.fake_app(cfg, 24, 80) as (app, scr):
+            host = app.list.devices[0].host
+            app.results.set("ping", host, results.WAIT, time.time())
+            app.draw()
+            self.assertIn("PING", scr.text())      # back, before any answer
+            self.assertNotIn("SSH", scr.text())    # still nothing to say
+            app.results.set("ssh", host, results.SSH_FAILED, time.time())
+            app.draw()
+            self.assertIn("SSH", scr.text())
+
+    def test_the_table_fits_the_window_at_every_width(self):
+        """Dropping a column must drop its gap too, or the rule under the headers runs
+        past the right edge."""
+        cfg = self.status_config()
+        # Every width where a column changes size, plus the ones a dragged PuTTY passes.
+        for width in list(range(40, 101)) + [110, 120, 160, 200, 300]:
+            with support.fake_app(cfg, 24, width) as (app, scr):
+                for kinds in ((), ("ping",), ("ping", "ssh")):
+                    app.results = Results()
+                    for kind in kinds:
+                        app.results.set(kind, app.list.devices[0].host, results.WAIT, time.time())
+                    app.view.results = app.results
+                    app.draw()
+                    for y, line in enumerate(scr.lines()):
+                        self.assertLessEqual(len(line), width,
+                                             "row %d is %d wide in a %d-column window "
+                                             "with %s: %r" % (y, len(line), width, kinds, line))
+
     def test_no_key_sequence_breaks_the_main_screen(self):
         """Seeded, so a failure names the seed, the size and the keys that got there."""
         cfg = self.app_config()

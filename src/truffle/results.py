@@ -27,6 +27,13 @@ class Results(object):
     def taken(self, kind, host):
         return self.checked.get((kind, host))
 
+    def any_of(self, kind, devices):
+        """Whether any of these devices has a result of this kind - what decides whether
+        the column is worth the width it takes away from their names.  Nothing recorded
+        at all is the common case (a fresh start), and it costs one test."""
+        states = self.states[kind]
+        return bool(states) and any(d.host in states for d in devices)
+
     def why(self, kind, host):
         return self.detail.get((kind, host), "")
 

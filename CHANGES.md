@@ -43,6 +43,14 @@ each feature was read in both, and the better one kept.
 
 Found by reading the code against itself, and by driving the screens in tests:
 
+- An **empty PING or SSH column still took its full width** from the device names. The two
+  are a fixed 10 and 12 wide and `fit_widths` shrinks whatever column is widest, which is
+  the name: at 80 columns the table has 61 to divide and the columns wanted 75, so 22 of it
+  went to showing nothing and a four-segment name came out as `ab-01-s…` — the same eight
+  characters on every row, with the switch number and the unit inside the ellipsis. A column
+  with nothing to say now gives up its width and its gap, and the names fit whole; one
+  result brings it back, and a batch ping writes "wait" before it tries any host, so that
+  happens as the ping starts rather than when the first answer lands.
 - An escape sequence split across a read boundary was painted into as text, so a device's
   own colours bled into the rest of the line.
 - `ESC[0;31m` — "reset, then red", and extremely common — was read as a plain reset, so the
