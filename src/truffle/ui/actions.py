@@ -17,6 +17,7 @@ from ..tmux import MAX_PANES, TMUX_ERRORS, PaneTarget, back_key, enter_session, 
 from .dialogs import console_dialog, login_dialog
 
 SESSION_POLL = 3.0          # seconds between looks at our tmux sessions
+QUICK_WAIT = 5.0            # panes normally take their login well inside this
 
 
 def panes_that_ask(targets, creds, server_mode="radius"):
@@ -153,6 +154,22 @@ class Actions(object):
             for s, ls in zip(servers, choice[0]):
                 self.store.save_console_choice(s.key, ls, choice[1], choice[2])
         return choice
+
+    def wait_for_panes(self, handover, panes):
+        """Let the panes fetch their logins, and keep the screen moving while they do.
+        Normally they are all in well inside QUICK_WAIT; one pane that never asks holds the
+        rest for the whole ticket lifetime, and half a minute of a screen that does not
+        move is indistinguishable from TRuffle having hung.  No key is read: there is
+        nothing to cancel here - the panes are already open and logging themselves in."""
+        if handover.wait(deadline=QUICK_WAIT):
+            return
+        while handover.pending:
+            self.message("Waiting for %d of %d panes to take their login ..."
+                         % (len(handover.unfetched_hosts()), panes), seconds=30)
+            self.screen.backdrop()
+            self.screen.scr.refresh()
+            if handover.wait(deadline=1.0):
+                return
 
     def held_login(self, slot):
         """(user, password) held in `slot`, or (None, None) - what the panes fetch, and
@@ -305,7 +322,7 @@ class Actions(object):
         self.message("Starting %d panes and logging them in ..." % len(targets), seconds=30)
         self.screen.backdrop()                         # the wait is short, but never silent
         self.screen.scr.refresh()
-        handover.wait()                                # panes fetch immediately after they start
+        self.wait_for_panes(handover, len(targets))
         asked_themselves = handover.unfetched_hosts()   # by host: a console's is its terminal server
         handover.close()                               # the socket is not needed any more
         refused = handover.take_refusals()
