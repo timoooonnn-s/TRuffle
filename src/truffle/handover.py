@@ -77,16 +77,18 @@ def parent_pid(pid):
 class Handover(object):
     """A ticket is answered once: our uid, the process tmux started for it, younger than
     TICKET_LIFETIME.  A console pane's ticket also carries the login for the device behind
-    the terminal server (D51) - only that ticket, never an ssh pane's - and, when the
-    terminal server takes its local account, that one in place of yours (D54).  A saved
-    device set to the local account gets that in place of yours, one set to manual only
-    its user (D56)."""
+    the terminal server (D51) - only that ticket, never an ssh pane's.
 
-    def __init__(self, credentials, switch_credentials=None, server_credentials=None, local_credentials=None):
-        self.credentials = credentials        # callable -> (user, password or None)
-        self.switch_credentials = switch_credentials    # callable -> (user or None, password or None)
-        self.server_credentials = server_credentials    # callable -> (user, password or None), or None
-        self.local_credentials = local_credentials      # callable -> (user or None, password or None)
+    Which login that is, is not decided here: the ticket names a SLOT (credentials.SLOTS,
+    or None for a manual login) and this asks for it.  It used to be four callables and a
+    login kind, with the routing - your login, a device's local account, a terminal
+    server's own (D54, D56) - spelled out a second time in `_handle`."""
+
+    def __init__(self, credentials):
+        # callable(slot) -> (user, password or None).  Asked when a pane fetches, not when
+        # the ticket is issued: a login dropped in between (a pane reported it wrong) must
+        # not be handed to the panes still starting.
+        self.credentials = credentials
         self.dir = tempfile.mkdtemp(prefix=RUNTIME_PREFIX, dir=os.environ.get("XDG_RUNTIME_DIR") or None)
         self.path = os.path.join(self.dir, "handover.sock")
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -102,14 +104,15 @@ class Handover(object):
         self.closed = False
         threading.Thread(target=self._serve, daemon=True).start()
 
-    def issue(self, host, switch=False, login="radius", user=None):
+    def issue(self, host, slot, console=False, behind=None, user=None):
         """A ticket for one pane.  bind() must follow once tmux reports the pane's pid.
-        switch: a console pane - its answer includes the device login.  login: the
-        device's (DEVICE_LOGINS) - "local" gets the local account, "manual" only `user`."""
+        slot: where its login comes from, None for a manual one - then `user` is all it
+        gets and the password is typed in the pane.  console: a terminal-server pane, whose
+        answer also carries the login for the device behind the line, from `behind`."""
         ticket = secrets.token_hex(16)
         with self.lock:
             self.tickets[ticket] = {"host": host, "pid": None, "created": time.time(), "fetched": False,
-                                    "switch": switch, "login": login, "user": user}
+                                    "slot": slot, "console": console, "behind": behind, "user": user}
         return ticket
 
     def bind(self, ticket, pid):
@@ -158,8 +161,9 @@ class Handover(object):
                 return "ERR already used"
             if time.time() - entry["created"] > TICKET_LIFETIME:
                 return "ERR ticket expired"
-            expected, host, switch, kind = entry["pid"], entry["host"], entry["switch"], entry["login"]
-            manual_user = entry["user"]
+            expected, host = entry["pid"], entry["host"]
+            slot, console, behind, manual_user = (entry["slot"], entry["console"],
+                                                  entry["behind"], entry["user"])
         # An unbound ticket is refused, never waited for (D29) - and refused BEFORE the
         # pid check: with no pid reported yet `expected` is None, and a parent lookup that
         # fails returns None too, so `None != None` let the check pass and handed the login
@@ -175,14 +179,10 @@ class Handover(object):
         # The login first, the ticket second: spending it on "no login" left the pane to ask
         # for the password with nothing handed over, and `unfetched_hosts` then counted that
         # pane as served - so the user was never told which one it was (user, 2026-12-11).
-        if switch and self.server_credentials is not None:
-            user, password = self.server_credentials()
-        elif kind == "local":
-            user, password = self.local_credentials() if self.local_credentials else (None, None)
-        elif kind == "manual":
-            user, password = manual_user, None        # you type the password in the pane
+        if slot is None:
+            user, password = manual_user, None        # manual: you type the password in the pane
         else:
-            user, password = self.credentials()
+            user, password = self.credentials(slot)
         if user is None:                      # nothing for this pane: it asks for the password
             return "ERR no login"
         with self.lock:
@@ -191,14 +191,13 @@ class Handover(object):
                 return "ERR already used"
             entry["fetched"] = True           # spent: nothing may return before the answer
         login = {"user": user, "password": password or ""}
-        if switch:
+        if console:
             # Which account this pane reached the terminal server with: the pane names it in
             # its note, and the ticket is the only thing that knows.  It used to travel as a
             # command-line flag of its own, which is a lot of plumbing for one sentence.
-            login["server_mode"] = "local" if self.server_credentials is not None else "radius"
-        if switch and self.switch_credentials is not None:
-            switch_user, switch_password = self.switch_credentials()
-            login.update(switch_user=switch_user or "", switch_password=switch_password or "")
+            login["server_mode"] = "local" if slot == "server" else "radius"
+            behind_user, behind_password = self.credentials(behind) if behind else (None, None)
+            login.update(switch_user=behind_user or "", switch_password=behind_password or "")
         return "OK " + json.dumps(login)
 
     @property

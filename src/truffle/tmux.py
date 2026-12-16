@@ -9,6 +9,7 @@ import sys
 import time
 
 from . import LAUNCHER, TMUX_OPTION, TMUX_PREFIX
+from .credentials import behind_slot, pane_slot
 from .logs import log_header, session_log_path
 from .terminal import terminal_size
 from .theme import eight as eight_colour
@@ -293,7 +294,7 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
                theme=None, basic_colours=False):
     """Create a tmux session with one pane per PaneTarget (a bare device is an ssh pane).
     mode / server_mode: the device and terminal-server login of the console panes;
-    users: the ssh user of each held login, {"radius": ..., "local": ..., "server": ...};
+    users: the ssh user held in each slot, {"own": ..., "local": ..., "server": ...};
     theme: the colours to style the session with (None leaves tmux's own).
     Returns the session name and {pane id: target} - the pane title cannot be trusted for
     that, a device can set it.
@@ -309,15 +310,14 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
 
     def start(target, *where):
         dev = target.dev
+        # The slot says where the login comes from (credentials.pane_slot); `login` is the
+        # device's own kind, which is a different thing - the pane only shows it, in the
+        # prompt it falls back to and in the note it writes when a login is refused.
         login = "radius" if target.console else dev.login
-        if target.console:
-            # the console pane logs in at the terminal server, as whoever that one takes
-            user = held.get("server" if server_mode == "local" else "radius")
-        elif login == "manual":
-            user = dev.user
-        else:
-            user = held.get(login)
-        ticket = handover.issue(dev.host, switch=target.console, login=login, user=user)
+        slot = pane_slot(target.console, login, server_mode)
+        user = dev.user if slot is None else held.get(slot)
+        ticket = handover.issue(dev.host, slot, console=target.console, user=user,
+                                behind=behind_slot(mode) if target.console else None)
         command = pane_command(cfg, handover.path, ticket, dev.host, dev.name,
                                (target.line, mode) if target.console else None, login, user)
         out = tmux_run(*(list(where) + ["-P", "-F", "#{pane_pid} #{pane_id}", command]))

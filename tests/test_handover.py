@@ -26,8 +26,11 @@ class HandoverTest(unittest.TestCase):
         for h in self.handovers:
             h.close()
 
-    def make(self, user="timmy", password="secret"):
-        h = handover.Handover(lambda: (user, password))
+    def make(self, **held):
+        """A handover over the logins held in each slot (credentials.SLOTS), your own by
+        default: make(own=("timmy", "secret"), local=("labadmin", "lab123"))."""
+        held.setdefault("own", ("timmy", "secret"))
+        h = handover.Handover(lambda slot: held.get(slot, (None, None)))
         self.handovers.append(h)
         return h
 
@@ -38,7 +41,7 @@ class HandoverTest(unittest.TestCase):
 
     def test_a_bound_ticket_gives_the_login_once(self):
         h = self.make()
-        ticket = h.issue("10.0.0.1")
+        ticket = h.issue("10.0.0.1", "own")
         h.bind(ticket, os.getpid())                 # we play the pane tmux started
         answer = self.ask(h, ticket)
         self.assertTrue(answer.startswith("OK "), answer)
@@ -48,9 +51,9 @@ class HandoverTest(unittest.TestCase):
     def test_only_a_console_ticket_carries_the_switch_login(self):
         """D51: the switch login (e.g. the local account) goes to console panes only -
         an ssh pane next to them never gets it."""
-        h = handover.Handover(lambda: ("timmy", "secret"), lambda: ("admin", "local123"))
-        self.handovers.append(h)
-        ssh_ticket, console_ticket = h.issue("10.0.0.1"), h.issue("10.0.0.9", switch=True)
+        h = self.make(local=("admin", "local123"))
+        ssh_ticket = h.issue("10.0.0.1", "own")
+        console_ticket = h.issue("10.0.0.9", "own", console=True, behind="local")
         h.bind(ssh_ticket, os.getpid())
         h.bind(console_ticket, os.getpid())
         ssh_answer, console_answer = self.ask(h, ssh_ticket), self.ask(h, console_ticket)
@@ -63,10 +66,9 @@ class HandoverTest(unittest.TestCase):
     def test_a_local_terminal_server_account_goes_to_console_panes_only(self):
         """D54: a lab terminal server takes its own local account - its console panes get
         that one as THE login, an ssh pane next to them still gets yours."""
-        h = handover.Handover(lambda: ("timmy", "secret"), lambda: ("timmy", "secret"),
-                              lambda: ("labts", "lab123"))
-        self.handovers.append(h)
-        ssh_ticket, console_ticket = h.issue("10.0.0.1"), h.issue("10.0.0.9", switch=True)
+        h = self.make(server=("labts", "lab123"))
+        ssh_ticket = h.issue("10.0.0.1", "own")
+        console_ticket = h.issue("10.0.0.9", "server", console=True, behind="own")
         h.bind(ssh_ticket, os.getpid())
         h.bind(console_ticket, os.getpid())
         ssh_login = json.loads(self.ask(h, ssh_ticket)[3:])
@@ -78,39 +80,36 @@ class HandoverTest(unittest.TestCase):
     def test_local_and_manual_device_panes(self):
         """D56: a device set to local gets the local account in place of yours, one set to
         manual only its user - the password is typed in the pane."""
-        h = handover.Handover(lambda: ("timmy", "secret"), local_credentials=lambda: ("labadmin", "lab123"))
-        self.handovers.append(h)
-        mine, lab, manual = (h.issue("10.0.0.1"), h.issue("10.0.0.2", login="local"),
-                             h.issue("10.0.0.3", login="manual", user="admin"))
+        h = self.make(local=("labadmin", "lab123"))
+        mine, lab, manual = (h.issue("10.0.0.1", "own"), h.issue("10.0.0.2", "local"),
+                             h.issue("10.0.0.3", None, user="admin"))
         for t in (mine, lab, manual):
             h.bind(t, os.getpid())
         self.assertEqual(json.loads(self.ask(h, mine)[3:])["user"], "timmy")
         self.assertEqual(json.loads(self.ask(h, lab)[3:]), {"user": "labadmin", "password": "lab123"})
         self.assertEqual(json.loads(self.ask(h, manual)[3:]), {"user": "admin", "password": ""})
-        nothing = handover.Handover(lambda: ("timmy", "secret"))
-        self.handovers.append(nothing)
-        ticket = nothing.issue("10.0.0.2", login="local")
+        nothing = self.make()
+        ticket = nothing.issue("10.0.0.2", "local")
         nothing.bind(ticket, os.getpid())
         self.assertEqual(self.ask(nothing, ticket), "ERR no login")     # never yours instead
 
     def test_no_login_held_for_a_pane_is_an_error_not_an_empty_user(self):
-        h = handover.Handover(lambda: (None, None))
-        self.handovers.append(h)
-        ticket = h.issue("10.0.0.1")
+        h = self.make(own=(None, None))
+        ticket = h.issue("10.0.0.1", "own")
         h.bind(ticket, os.getpid())
         self.assertEqual(self.ask(h, ticket), "ERR no login")
 
     def test_manual_hands_no_switch_login(self):
-        h = handover.Handover(lambda: ("timmy", "secret"), lambda: (None, None))
-        self.handovers.append(h)
-        ticket = h.issue("10.0.0.9", switch=True)
+        """The device behind the line is set to manual: no slot, so nothing to hand over."""
+        h = self.make()
+        ticket = h.issue("10.0.0.9", "own", console=True, behind=None)
         h.bind(ticket, os.getpid())
         login = json.loads(self.ask(h, ticket)[3:])
         self.assertEqual((login["switch_user"], login["switch_password"]), ("", ""))
 
     def test_a_ticket_cannot_be_used_twice(self):
         h = self.make()
-        ticket = h.issue("10.0.0.1")
+        ticket = h.issue("10.0.0.1", "own")
         h.bind(ticket, os.getpid())
         self.assertTrue(self.ask(h, ticket).startswith("OK "))
         self.assertEqual(self.ask(h, ticket), "ERR already used")
@@ -121,7 +120,7 @@ class HandoverTest(unittest.TestCase):
     def test_another_process_cannot_steal_a_ticket(self):
         """The ticket is visible in ps, so it is bound to the pane's process."""
         h = self.make()
-        ticket = h.issue("10.0.0.1")
+        ticket = h.issue("10.0.0.1", "own")
         h.bind(ticket, 999999)                      # some other process is the real pane
         self.assertEqual(self.ask(h, ticket), "ERR wrong process")
         self.assertTrue(any("not the pane" in r for r in h.take_refusals()))
@@ -132,7 +131,7 @@ class HandoverTest(unittest.TestCase):
 
     def test_an_expired_ticket_is_refused(self):
         h = self.make()
-        ticket = h.issue("10.0.0.1")
+        ticket = h.issue("10.0.0.1", "own")
         h.bind(ticket, os.getpid())
         h.tickets[ticket]["created"] -= handover.TICKET_LIFETIME + 1
         self.assertEqual(self.ask(h, ticket), "ERR ticket expired")
@@ -143,7 +142,7 @@ class HandoverTest(unittest.TestCase):
         anything running as us could keep asking."""
         h = self.make()
         start = time.time()
-        self.assertEqual(self.ask(h, h.issue("10.0.0.1")), "ERR unbound ticket")
+        self.assertEqual(self.ask(h, h.issue("10.0.0.1", "own")), "ERR unbound ticket")
         self.assertLess(time.time() - start, 1.0, "an unbound ticket must be refused at once")
 
     def test_an_unbound_ticket_is_refused_even_when_the_parent_is_unknown(self):
@@ -151,7 +150,7 @@ class HandoverTest(unittest.TestCase):
         cannot be looked up has none either - `None == None` passed the check and the
         login went out.  A process that connects, forks and exits is exactly that case."""
         h = self.make()
-        ticket = h.issue("10.0.0.1")
+        ticket = h.issue("10.0.0.1", "own")
         parent_pid, handover.parent_pid = handover.parent_pid, lambda pid: None
         try:
             self.assertEqual(self.ask(h, ticket), "ERR unbound ticket")
@@ -168,7 +167,7 @@ class HandoverTest(unittest.TestCase):
         pane before TRuffle has bound its pid, and the pane asked exactly once - so it fell
         back to asking the user.  It now keeps asking for a moment."""
         h = self.make()
-        ticket = h.issue("10.0.0.1")
+        ticket = h.issue("10.0.0.1", "own")
         threading.Timer(0.3, lambda: h.bind(ticket, os.getpid())).start()
         self.assertEqual(pane.fetch_login(h.path, ticket)["user"], "timmy")
 
@@ -177,14 +176,14 @@ class HandoverTest(unittest.TestCase):
         password in the pane, which is the whole point of the fallback."""
         h = self.make()
         with self.assertRaises(ValueError):
-            pane.fetch_login(h.path, h.issue("10.0.0.1"), wait=0.2)
+            pane.fetch_login(h.path, h.issue("10.0.0.1", "own"), wait=0.2)
 
     def test_a_ticket_bound_after_the_request_is_still_refused(self):
         """We do NOT hold the request open waiting for the binding - that only widens the
         window.  The pane ASKS AGAIN instead (pane.fetch_login), which is why the same
         ticket has to work once the pid is there."""
         h = self.make()
-        ticket = h.issue("10.0.0.1")
+        ticket = h.issue("10.0.0.1", "own")
         self.assertEqual(self.ask(h, ticket), handover.ERR_UNBOUND)
         h.bind(ticket, os.getpid())                   # tmux reports the pid a moment later
         self.assertTrue(self.ask(h, ticket).startswith("OK "))   # a later, bound ask works
@@ -194,7 +193,7 @@ class HandoverTest(unittest.TestCase):
         that socket at once, and one connect turned away then cost that pane its login with
         no second ask.  It retries those too (user, 2026-12-11, "lost one again")."""
         h = self.make()
-        ticket = h.issue("10.0.0.1")
+        ticket = h.issue("10.0.0.1", "own")
         h.bind(ticket, os.getpid())
         missing = h.path + "-not-yet"                 # nothing listening there at all
         threading.Timer(0.3, lambda: os.symlink(h.path, missing)).start()
@@ -205,15 +204,14 @@ class HandoverTest(unittest.TestCase):
         """It must not wait past the window either - the pane has a password to ask for."""
         h = self.make()
         with self.assertRaises(OSError):
-            pane.fetch_login(h.path + "-never", h.issue("10.0.0.1"), wait=0.2)
+            pane.fetch_login(h.path + "-never", h.issue("10.0.0.1", "own"), wait=0.2)
 
     def test_no_login_to_hand_over_leaves_the_ticket_unspent(self):
         """A pane TRuffle has no login for asks the user, and the message has to name it.
         The ticket used to be spent BEFORE the lookup, so `unfetched_hosts` counted that
         pane as served and the user was told nothing (user, 2026-12-11)."""
-        h = handover.Handover(lambda: ("timmy", "secret"), local_credentials=lambda: (None, None))
-        self.handovers.append(h)
-        ticket = h.issue("10.0.0.1", login="local")   # a device on the local account, none held
+        h = self.make()
+        ticket = h.issue("10.0.0.1", "local")         # a device on the local account, none held
         h.bind(ticket, os.getpid())
         self.assertEqual(self.ask(h, ticket), "ERR no login")
         self.assertEqual(h.unfetched_hosts(), ["10.0.0.1"])      # named, not silently served
@@ -227,7 +225,7 @@ class HandoverTest(unittest.TestCase):
         h = self.make()
         gone = subprocess.Popen([sys.executable, "-c", ""])
         gone.wait()                                   # its pid is now a dead one
-        h.bind(h.issue("10.0.0.1"), gone.pid)
+        h.bind(h.issue("10.0.0.1", "own"), gone.pid)
         start = time.time()
         self.assertFalse(h.wait(deadline=handover.TICKET_LIFETIME))
         self.assertLess(time.time() - start, 2)
@@ -237,7 +235,7 @@ class HandoverTest(unittest.TestCase):
         """Not bound yet means TRuffle has not reported the pane, not that it is dead -
         giving up here would undo the retry the pane depends on."""
         h = self.make()
-        h.issue("10.0.0.1")
+        h.issue("10.0.0.1", "own")
         self.assertTrue(h.pending)
         self.assertFalse(h.wait(deadline=0.2))
 
@@ -245,7 +243,7 @@ class HandoverTest(unittest.TestCase):
         """"Some panes had to ask for the password themselves" is nothing you can act on
         with nine panes open, so the message names the devices."""
         h = self.make()
-        fetched, missed = h.issue("10.0.0.1"), h.issue("10.0.0.2")
+        fetched, missed = h.issue("10.0.0.1", "own"), h.issue("10.0.0.2", "own")
         h.bind(fetched, os.getpid())
         self.assertTrue(self.ask(h, fetched).startswith("OK "))
         self.assertEqual(h.unfetched_hosts(), ["10.0.0.2"])
@@ -295,14 +293,12 @@ class HandoverTest(unittest.TestCase):
     def test_the_ticket_says_which_account_reached_the_terminal_server(self):
         """The pane names it in its note.  It used to travel as a command-line flag of its
         own - plumbing through argparse, pane_command and pane_main for one sentence."""
-        h = handover.Handover(lambda: ("timmy", "secret"), server_credentials=lambda: ("labts", "lab123"))
-        self.handovers.append(h)
-        ticket = h.issue("10.0.0.9", switch=True)
+        h = self.make(server=("labts", "lab123"))
+        ticket = h.issue("10.0.0.9", "server", console=True, behind="own")
         h.bind(ticket, os.getpid())
         self.assertEqual(json.loads(self.ask(h, ticket)[3:])["server_mode"], "local")
-        plain = handover.Handover(lambda: ("timmy", "secret"))
-        self.handovers.append(plain)
-        ticket = plain.issue("10.0.0.9", switch=True)
+        plain = self.make()
+        ticket = plain.issue("10.0.0.9", "own", console=True, behind="own")
         plain.bind(ticket, os.getpid())
         self.assertEqual(json.loads(self.ask(plain, ticket)[3:])["server_mode"], "radius")
         self.assertNotIn("--pane-server-login", tmux.pane_command(

@@ -43,6 +43,41 @@ SLOTS = (("own", "RADIUS login"),
          ("local", "local account"),
          ("server", "terminal server account"))
 
+# Which slot a pane logs in with: the ONE place that answers it.  The question used to be
+# re-derived wherever it came up - the console dialog's ask list, the ask sequence of
+# `many`, four callables handed to the handover, the ticket, the user each pane is told to
+# ask for, and the line naming the panes TRuffle holds no password for.  Six answers to a
+# question with one right answer, and the field reports of 2026-12-08 and 2026-12-11 (a
+# pane asking for the wrong account, a pane left at a prompt unnamed) were two of them
+# disagreeing.  A device's login (DEVICE_LOGINS) picks the slot; "manual" picks none,
+# which is what "you type the password at the device" means everywhere below.
+DEVICE_SLOTS = {"radius": "own", "local": "local", "manual": None}
+SERVER_SLOTS = {"radius": "own", "local": "server"}     # how a pane reaches a terminal server
+
+
+def pane_slot(console, login, server_mode="radius"):
+    """The slot a pane's OWN ssh login comes from (None = manual).  A console pane logs in
+    at the terminal server, with your login or the server's own account (D54); any other
+    pane logs in at the device, with whatever that device is saved as (D56)."""
+    return SERVER_SLOTS[server_mode] if console else DEVICE_SLOTS[login]
+
+
+def behind_slot(mode):
+    """The slot TRuffle types at the device BEHIND a terminal-server line (D51)."""
+    return DEVICE_SLOTS[mode]
+
+
+def slots_needed(targets, mode="radius", server_mode="radius"):
+    """Every slot a set of panes needs filled, so the right logins are asked for and no
+    others - a lab of local accounts never asks for your RADIUS password."""
+    slots = set()
+    for t in targets:
+        slots.add(pane_slot(t.console, t.dev.login, server_mode))
+        if t.console:
+            slots.add(behind_slot(mode))
+    slots.discard(None)
+    return slots
+
 
 class Login(object):
     """One user name and password (None = you type it at the prompt), and when it was typed."""
@@ -65,6 +100,11 @@ class Credentials(object):
         self.last_user = ""            # pre-filled in the login dialog after a wipe
         self.last_local_user = ""
         self.last_server_user = ""
+
+    def login(self, slot):
+        """What is held in `slot` (None for a manual login, so callers can pass a slot
+        straight through from `pane_slot` without asking what it is)."""
+        return getattr(self, slot) if slot else None
 
     def set_own(self, user, password):
         self.own = Login(user, password)

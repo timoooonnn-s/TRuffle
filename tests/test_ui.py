@@ -991,10 +991,14 @@ class TestPanesThatAsk(unittest.TestCase):
     def dev(self, name, login="radius"):
         return inventory.Device({}, "10.0.0.1", name, [], login=login)
 
-    def ask(self, targets, own="secret", local=None, server=None):
-        def login(password):
-            return None if password is False else credentials.Login("timmy", password)
-        return actions.panes_that_ask(targets, login(own), login(local), login(server))
+    def ask(self, targets, own="secret", local=False, server=False, server_mode="radius"):
+        """What is held in each slot: a password, None for a user name without one, False
+        for nothing held at all."""
+        creds = credentials.Credentials(0)
+        for slot, password in (("own", own), ("local", local), ("server", server)):
+            if password is not False:
+                setattr(creds, slot, credentials.Login("timmy", password))
+        return actions.panes_that_ask(targets, creds, server_mode)
 
     def test_a_held_password_covers_every_plain_pane(self):
         targets = [tmux.PaneTarget(self.dev("sw-1")), tmux.PaneTarget(self.dev("sw-2"))]
@@ -1020,5 +1024,5 @@ class TestPanesThatAsk(unittest.TestCase):
         """Three lines of one terminal server are one name, not three."""
         server = self.dev("ts-1")
         targets = [tmux.PaneTarget(server, line=n) for n in (1, 2, 3)]
-        self.assertEqual(self.ask(targets, server=False, own=None), {"ts-1"})
-        self.assertEqual(self.ask(targets, server="lab123"), set())
+        self.assertEqual(self.ask(targets, own=None), {"ts-1"})       # yours, and no password
+        self.assertEqual(self.ask(targets, server="lab123", server_mode="local"), set())

@@ -129,7 +129,7 @@ class SwitchList(object):
         if typed is not None and keep is not None and keep.origin == "typed" and keep.name == typed.name:
             typed = keep                        # the same row: a refresh keeps it selected
         rows = self.group_rows()
-        if keep is not None and keep.origin == "group":
+        if keep is not None and keep.is_group:
             rows = [keep if row.name == keep.name else row for row in rows]     # and the same group
         # above the devices: the address you typed (D55), then the groups the search names
         self.view = ([typed] if typed is not None else []) + rows + view
@@ -157,7 +157,7 @@ class SwitchList(object):
         switch, whatever groups that word also found (user, 2026-12-10)."""
         if self.wants_groups():
             return 0
-        return next((i for i, d in enumerate(self.view) if d.origin != "group"), 0)
+        return next((i for i, d in enumerate(self.view) if not d.is_group), 0)
 
     def set_query(self, query):
         self.query = query

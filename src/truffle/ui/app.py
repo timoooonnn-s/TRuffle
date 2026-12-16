@@ -241,7 +241,7 @@ class App(object):
         if dev.origin == "typed":
             self.message("%s is not in the list - ^N saves it, then it can be marked" % dev.name)
             return
-        if dev.origin == "group":
+        if dev.is_group:
             self.message("@%s is a group, not a device - Enter opens it, Tab marks the devices below"
                          % dev.name)
             return
@@ -289,7 +289,7 @@ class App(object):
         could not be used by ssh or ping, and only made the counters disagree.  A group row
         is left out for the same reason - and its devices are in the view anyway."""
         lst = self.list
-        view = [d for d in lst.view if d.origin not in ("typed", "group")]
+        view = [d for d in lst.view if d.markable]
         if not view:
             typed = next((d for d in lst.view if d.origin == "typed"), None)
             self.message(("%s is not in the list - ^N saves it, then it can be marked" % typed.name)
@@ -324,7 +324,7 @@ class App(object):
         dev = self.list.selected()
         if dev is None:
             self.message("No device selected", error=True)
-        elif dev.origin == "group":
+        elif dev.is_group:
             self.group_row(dev, command)
         elif command == "details":
             self.show_details(dev)
@@ -369,7 +369,7 @@ class App(object):
         if not self.list.marked:
             # the group row you are ON, else the group the search is (@name alone) - one
             # Enter on the row opens the whole group (user, 2026-12-10)
-            group = (selected.name if selected is not None and selected.origin == "group"
+            group = (selected.name if selected is not None and selected.is_group
                      else self.list.group())
         missing = []
         if group is not None:
@@ -431,7 +431,7 @@ class App(object):
         yours, change its name and login or forget it (D55, D56).  The shared device list
         is never written."""
         lst, dev = self.list, self.list.selected()
-        if dev is not None and dev.origin == "group":
+        if dev is not None and dev.is_group:
             self.message("^N is for a device - ^E lists your groups and forgets @%s" % dev.name)
             return
         if dev is None or dev.origin == "csv":

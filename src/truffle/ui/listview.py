@@ -58,7 +58,7 @@ class ListView(object):
 
     def draw_frame(self, ping, escape_hint):
         th, sym, lst = self.screen.th, self.screen.sym, self.list
-        shown = sum(1 for d in lst.view if d.origin != "group")
+        shown = sum(1 for d in lst.view if not d.is_group)
         right = "%d/%d devices" % (shown, len(lst.devices))
         if len(lst.view) > shown:               # group rows: "@" alone finds no device at all
             found = len(lst.view) - shown
@@ -134,8 +134,8 @@ class ListView(object):
             # The columns are as wide as the DEVICES need; the rows above them have names of
             # their own - an address longer than any device's, "@labor-core" - and a group cut
             # to "@labor-c…" is the one thing its row is there to say.
-            if row.origin not in ("typed", "group"):
-                break                                  # those rows are the first ones (refilter)
+            if row.markable:                           # not "is it a group": the rows above the
+                break                                  # devices are the first ones (refilter)
             widths = ([max(n, min(40, len(c))) for n, c in zip(widths, row.cells)]
                       + widths[len(row.cells):])
         widths = self.status_widths(widths)
@@ -204,7 +204,7 @@ class ListView(object):
         if sel:
             put(scr, y, 1, sym["marker"], th.marker)
             put(scr, y, 2, " " * (w - 4), th.sel)
-        if d.origin == "group":                    # before the mark: a device may share its name
+        if d.is_group:                             # before the mark: a device may share its name
             put(scr, y, 2, "@", th.age_sel if sel else th.hint)
         elif d.key in self.list.marked:
             put(scr, y, 2, "+", th.mark_sel if sel else th.mark)
@@ -212,7 +212,7 @@ class ListView(object):
             put(scr, y, 2, "*", th.age_sel if sel else th.hint)
         x = TABLE_X
         marks = self.list.found.get(d, (0, {}))[1]
-        if d.origin == "group":
+        if d.is_group:
             # its devices, in the columns a group has nothing to put in - the whole point of
             # the row is telling two groups of overlapping switches apart (user, 2026-12-10)
             hint = ", ".join(self.list.groups.get(d.name, ()))

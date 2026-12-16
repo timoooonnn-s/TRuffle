@@ -8,7 +8,7 @@ import time
 from ..config import valid_user
 from ..connect import pause_on_failure, record_attempt, ssh_flow
 from ..console import ConsoleLogin, console_user, lines_text
-from ..credentials import as_sentence, minutes_text
+from ..credentials import as_sentence, behind_slot, minutes_text, pane_slot, slots_needed
 from ..handover import Handover
 from ..logs import log_note
 from ..results import SSH_FAILED
@@ -19,19 +19,17 @@ from .dialogs import console_dialog, login_dialog
 SESSION_POLL = 3.0          # seconds between looks at our tmux sessions
 
 
-def panes_that_ask(targets, own, local, server):
+def panes_that_ask(targets, creds, server_mode="radius"):
     """The devices TRuffle holds no password for.  Those panes ask you at the device, and
     their ticket is served all the same - so the handover never learns of them, and one
     pane of nine left at a prompt went unnamed (user, 2026-12-11, "lost one again").
 
-    Known before tmux opens, from the login slot each pane is handed.  By device name, so
-    a terminal server's lines read as the one server."""
+    Known before tmux opens, from the login slot each pane is handed (a manual device has
+    none, which is what asking means).  By device name, so a terminal server's lines read
+    as the one server."""
     asking = set()
     for t in targets:
-        if not t.console and t.dev.login == "manual":
-            asking.add(t.dev.name)               # by definition: you type it at the device
-            continue
-        login = (server or own) if t.console else {"radius": own, "local": local}.get(t.dev.login)
+        login = creds.login(pane_slot(t.console, t.dev.login, server_mode))
         if login is None or login.password is None:
             asking.add(t.dev.name)
     return asking
@@ -122,27 +120,22 @@ class Actions(object):
         pairs = list(zip(servers, lines))
         cli_only = [s for s, ls in pairs if not ls]
         with_lines = [(s, ls) for s, ls in pairs if ls]
-        # In the order they happen: the terminal server, then the device.  Your own login
-        # only where something takes it - a lab with local accounts never asks for it, and
-        # neither does reaching a server's own CLI with its local account.
-        needs_own = (any(d.login == "radius" for d in devices + cli_only)
-                     or (with_lines and (server_mode == "radius" or mode == "radius")))
-        if ((with_lines and server_mode == "local" and self.ask_server_login(server) is None)
-                or (needs_own and self.ask_login(server=server if with_lines else None) is None)
-                or (with_lines and mode == "local" and self.ask_local_login(server) is None)):
-            self.message("Console cancelled")
-            return set()
         targets = ([PaneTarget(d) for d in devices + cli_only]
                    + [PaneTarget(s, n) for s, ls in with_lines for n in ls])
         if len(targets) > 1:
-            return self.many(targets, mode, server_mode)
+            return self.many(targets, mode, server_mode)      # it asks for what its panes need
         if cli_only:                     # one target, and it is a server's own CLI
             self.ssh(cli_only[0])
             return set([cli_only[0].key])
+        # One line.  `_connect` asks for the login this pane needs itself, retrying on a
+        # refused password - but the one TRuffle types at the device BEHIND the line has
+        # to be held before the session starts, so it is asked for here.
         dev, line = with_lines[0][0], with_lines[0][1][0]
+        if not self.ask_slots(slots_needed(targets, mode, server_mode), server, "Console cancelled"):
+            return set()
         self._connect(dev, "%s line %d" % (dev.name, line), lambda login: console_user(login.user, line),
-                      console=lambda: ConsoleLogin(*self.switch_login(mode), mode=mode, server_mode=server_mode,
-                                                   notes=self.screen.notes()),
+                      console=lambda: ConsoleLogin(*self.held_login(behind_slot(mode)), mode=mode,
+                                                   server_mode=server_mode, notes=self.screen.notes()),
                       mode=mode, server_local=server_mode == "local")
         return set([dev.key])
 
@@ -161,11 +154,26 @@ class Actions(object):
                 self.store.save_console_choice(s.key, ls, choice[1], choice[2])
         return choice
 
-    def switch_login(self, mode):
-        """(user, password) TRuffle types at the device behind a terminal server, or
-        (None, None) for manual - asked fresh, so a re-typed password counts."""
-        login = {"radius": self.creds.own, "local": self.creds.local}.get(mode)
+    def held_login(self, slot):
+        """(user, password) held in `slot`, or (None, None) - what the panes fetch, and
+        what TRuffle types at the device behind a terminal-server line.  Read when it is
+        asked for, so a password re-typed in the meantime counts."""
+        login = self.creds.login(slot)
         return (login.user, login.password) if login else (None, None)
+
+    def ask_slots(self, slots, server=None, cancelled="ssh cancelled"):
+        """Ask for every login in `slots` that is not held yet, in the order they happen:
+        the terminal server, then the device.  True, or False on ESC.  server: the terminal
+        server they are asked for, so the windows say what they are for."""
+        asking = (("server", lambda: self.ask_server_login(server or "the terminal servers")),
+                  ("own", lambda: self.ask_login(server=server)),
+                  ("local", lambda: self.ask_local_login(server) if server else
+                   self.ask_local_login(device="your local devices")))
+        for slot, ask in asking:
+            if slot in slots and ask() is None:
+                self.message(cancelled)
+                return False
+        return True
 
     def _connect(self, dev, label, ssh_user, console=None, mode=None, server_local=False, local=False):
         """Login, connect, record; a refused password is wiped and asked again (D3).
@@ -259,40 +267,22 @@ class Actions(object):
             return set()
         left_out = [t.name for t in targets[MAX_PANES:]]
         targets = targets[:MAX_PANES]
-        consoles = any(t.console for t in targets)
-        consoles_local = server_mode == "local" and consoles
-        own = server = local = None
-        logins = set("console" if t.console else t.dev.login for t in targets)
-        if consoles_local:
-            server = self.ask_server_login("the terminal servers")
-            if server is None:
-                self.message("ssh cancelled")
-                return set()
-        if "radius" in logins or (consoles and (not consoles_local or mode == "radius")):
-            own = self.ask_login()
-            if own is None:
-                self.message("ssh cancelled")
-                return set()
-        if "local" in logins:              # your devices that take the local account (D56)
-            local = self.ask_local_login(device="your local devices")
-            if local is None:
-                self.message("ssh cancelled")
-                return set()
+        consoles = [t for t in targets if t.console]
+        server_name = (consoles[0].dev.name if len(set(t.dev.name for t in consoles)) == 1
+                       else "the terminal servers") if consoles else None
+        slots = slots_needed(targets, mode, server_mode)
+        if not self.ask_slots(slots, server_name, "Console cancelled" if consoles else "ssh cancelled"):
+            return set()
+        own, local, server = (self.creds.login(s) if s in slots else None
+                              for s in ("own", "local", "server"))
         try:
-            # A console pane's ticket also carries the device login (D51, TMUX-SECURITY.md),
-            # and the terminal server's local account instead of yours when it takes one (D54);
-            # a pane of a device that takes the local account gets that instead of yours (D56)
-            handover = Handover(lambda: (own.user, own.password) if own else (None, None),
-                                lambda: self.switch_login(mode),
-                                (lambda: (server.user, server.password)) if server else None,
-                                lambda: (local.user, local.password) if local else (None, None))
+            handover = Handover(self.held_login)
         except OSError as e:
             self.message("cannot open the login handover for the panes: %s" % e, error=True, seconds=15)
             return set()
-        # The user each login logs in as.  A pane that cannot fetch its ticket asks for the
+        # The user each pane logs in as.  A pane that cannot fetch its ticket asks for the
         # password itself, and has to ask for the right account (user, 2026-12-08).
-        users = dict((kind, login.user) for kind, login in
-                     (("radius", own), ("local", local), ("server", server)) if login is not None)
+        users = dict((slot, self.creds.login(slot).user) for slot in slots)
         try:
             session, panes = open_panes(self.cfg, targets, handover, mode, server_mode, users,
                                         self.screen.th.theme, self.basic_colours())
@@ -308,9 +298,8 @@ class Actions(object):
                                                             if not t.console and t.dev.login == "local")
 
         def pane_user(t):
-            if t.console:
-                return console_user((server or own).user, t.line)
-            return {"radius": own, "local": local}.get(t.dev.login, t.dev).user
+            login = self.creds.login(pane_slot(t.console, t.dev.login, server_mode)) or t.dev
+            return console_user(login.user, t.line) if t.console else login.user
 
         self.panes.add(session, panes, pane_user)
         self.message("Starting %d panes and logging them in ..." % len(targets), seconds=30)
@@ -345,7 +334,7 @@ class Actions(object):
         # no password for that pane, the second is a pane that should have been logged in
         # and was not - the one worth telling us about (user, 2026-12-11).
         names = dict((t.dev.host, t.dev.name) for t in targets)
-        asks = panes_that_ask(targets, own, local, server)
+        asks = panes_that_ask(targets, self.creds, server_mode)
         # What TRuffle knew in advance stays in the first list even though its ticket went
         # unfetched - "no login to hand over" is why, and that is not a fault.
         never_got = sorted(set(names.get(host, host) for host in asked_themselves) - asks)

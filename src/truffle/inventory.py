@@ -73,7 +73,12 @@ class Device(object):
     out once here, so the search does no per-keystroke preparation.  origin: "csv", one
     of your saved devices ("saved"), or the address you typed in the search ("typed", D55);
     login: who logs in (DEVICE_LOGINS, D56) - "radius" for every CSV device; user: the ssh
-    user of a "manual" one, who types the password at the device."""
+    user of a "manual" one, who types the password at the device.
+
+    A group row (@name, "group") is a Device too, because the list draws, sorts and selects
+    one kind of row.  It stands for devices rather than being one, so everything that walks
+    the view has to leave it out - `is_group` and `markable` are how, instead of each place
+    spelling the origins out and one of them forgetting."""
     __slots__ = ("values", "host", "name", "cells", "lcells", "lsegments", "search", "origin", "login", "user")
 
     def __init__(self, values, host, name, cells, origin="csv", login="radius", user=None):
@@ -85,6 +90,18 @@ class Device(object):
         self.lcells = [c.lower() for c in cells]
         self.lsegments = [segments_of(c) for c in self.lcells]
         self.search = "\x00".join(self.lcells)          # \x00: a word never matches across two columns
+
+    @property
+    def is_group(self):
+        """A group ROW: Enter opens it, nothing connects to it."""
+        return self.origin == "group"
+
+    @property
+    def markable(self):
+        """Can a mark on this row be spent?  ssh and ping need a device that is in a list:
+        a typed address is not one until ^N saves it (D55), and a group row's devices are
+        in the view themselves.  A mark on either only made the counters disagree."""
+        return self.origin not in ("typed", "group")
 
     @property
     def key(self):
