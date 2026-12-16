@@ -212,9 +212,18 @@ def derive(roles):
     # them in step if the art is ever redrawn.
     for i in range(BANNER_ROWS):
         palette["banner%d" % (i + 1)] = (mix(line[0], brand[0], i / (BANNER_ROWS - 1.0)), DEFAULT, "b")
-    # what ssh output is coloured with (highlight.py) - the same roles, no extra section
-    highlight = {"text": text, "up": ok, "down": bad, "warn": warn,
-                 "iface": with_flags(brand, ""), "ip": accent,
+    # What ssh output is coloured with (highlight.py) - the same roles, no extra section.
+    #
+    # BOLD on the things you are actually looking for.  Only up/down/vlan used to carry it:
+    # `iface` had the brand's bold stripped off and `ip`, the most frequent thing in any
+    # ssh output there is, never had any - so the colouring was there but easy to miss
+    # (user, 2026-12-16: "a bit more intense, so that this is more obvious").  Bold is the
+    # right lever rather than louder colours: `eight()` passes flags straight through, so
+    # it brightens PuTTY's 8-colour fallback too, where a bolder COLOUR has nowhere to go.
+    # `mac` stays quiet on purpose - a MAC address is what you read past, and making every
+    # role shout would leave nothing standing out.
+    highlight = {"text": text, "up": ok, "down": bad, "warn": add_flags(warn, "b"),
+                 "iface": with_flags(brand, "b"), "ip": add_flags(accent, "b"),
                  "mac": dim, "vlan": mark}
     # what a tmux session is styled with (tmux.py)
     tmux = {"border": line, "border_active": with_flags(brand, ""),

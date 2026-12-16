@@ -336,11 +336,16 @@ class TestDerived(unittest.TestCase):
         self.assertEqual(got["text"], "")
 
     def test_the_tmux_and_highlight_colours_come_from_the_same_thirteen(self):
-        # There is no [tmux] or [highlight] section to keep in step with [colours].
+        """There is no [tmux] or [highlight] section to keep in step with [colours].
+
+        The COLOUR is the role's; the flags are not, because ssh output leans on bold to
+        be noticed at all (see derive()).  Comparing the whole tuple made this test fail
+        the moment `ip` was given bold - which was the colouring working, not breaking."""
         got = theme.builtin()
         self.assertEqual(got.tmux["border"], got.colours["line"])
         self.assertEqual(got.highlight["up"], got.colours["ok"])
-        self.assertEqual(got.highlight["ip"], got.colours["accent"])
+        self.assertEqual(got.highlight["ip"][:2], got.colours["accent"][:2])
+        self.assertIn("b", got.highlight["ip"][2], "an IP address is bold in ssh output")
 
     def test_no_two_things_in_ssh_output_get_the_same_colour(self):
         """The highlight colours are all shown in ONE stream, so any two of them being

@@ -161,7 +161,17 @@ class TestSwitchedOff(unittest.TestCase):
     def test_the_colours_come_from_the_theme(self):
         got = Highlighter(builtin().highlight)
         self.assertEqual(got.start["up"], sgr(*builtin().colours["ok"]))
-        self.assertEqual(got.start["ip"], sgr(*builtin().colours["accent"]))
+        accent = builtin().colours["accent"]
+        self.assertEqual(got.start["ip"], sgr(accent[0], accent[1], "b"))
+
+    def test_what_you_look_for_in_ssh_output_is_bold(self):
+        """An IP address, an interface and a warning are the things you scan output FOR,
+        and the colouring was easy to miss without weight behind it (user, 2026-12-16).
+        A MAC address stays plain on purpose: it is what you read past."""
+        got = Highlighter(builtin().highlight)
+        for role in ("ip", "iface", "warn", "up", "down"):
+            self.assertIn("\x1b[1;", got.start[role], "%s should be bold" % role)
+        self.assertNotIn("\x1b[1;", got.start["mac"], "a MAC address stays quiet")
 
 
 if __name__ == "__main__":
