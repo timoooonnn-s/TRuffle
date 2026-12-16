@@ -287,13 +287,26 @@ class HandoverTest(unittest.TestCase):
         self.assertIn("a" * 32, command)             # only the ticket, which is useless alone
         console_command = tmux.pane_command(cfg, "/tmp/x.sock", "a" * 32, "10.0.0.9", "ts1", (7, "local"))
         self.assertIn("--pane-console 7 local", console_command)      # the line and the CHOICE, no login
-        self.assertNotIn("--pane-server-login", console_command)
-        lab = tmux.pane_command(cfg, "/tmp/x.sock", "a" * 32, "10.0.0.9", "ts1", (7, "radius", "local"))
-        self.assertIn("--pane-console 7 radius --pane-server-login local", lab)
         local = tmux.pane_command(cfg, "/tmp/x.sock", "a" * 32, "10.0.0.2", "lab-box", login="local", user="labadmin")
         self.assertIn("--pane-login local --pane-user labadmin --pane", local)
         self.assertNotIn("--pane-login", command)
-        self.assertNotIn("lab123", lab)
+        self.assertNotIn("lab123", local)
+
+    def test_the_ticket_says_which_account_reached_the_terminal_server(self):
+        """The pane names it in its note.  It used to travel as a command-line flag of its
+        own - plumbing through argparse, pane_command and pane_main for one sentence."""
+        h = handover.Handover(lambda: ("timmy", "secret"), server_credentials=lambda: ("labts", "lab123"))
+        self.handovers.append(h)
+        ticket = h.issue("10.0.0.9", switch=True)
+        h.bind(ticket, os.getpid())
+        self.assertEqual(json.loads(self.ask(h, ticket)[3:])["server_mode"], "local")
+        plain = handover.Handover(lambda: ("timmy", "secret"))
+        self.handovers.append(plain)
+        ticket = plain.issue("10.0.0.9", switch=True)
+        plain.bind(ticket, os.getpid())
+        self.assertEqual(json.loads(self.ask(plain, ticket)[3:])["server_mode"], "radius")
+        self.assertNotIn("--pane-server-login", tmux.pane_command(
+            config.load_config(args()), "/tmp/x.sock", "a" * 32, "10.0.0.9", "ts1", (7, "radius")))
 
     def test_peer_identity_sees_this_process(self):
         """The uid / pid check is what keeps other users out - make sure it works here

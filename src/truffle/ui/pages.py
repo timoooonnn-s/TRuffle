@@ -7,7 +7,7 @@ import time
 
 from .. import CREDIT, TITLE, VERSION
 from ..config import external_colouring, own_colouring
-from ..console import ConsoleLogin
+from ..console import PORT_BASE, ConsoleLogin
 from ..credentials import minutes_text
 from ..inventory import data_age, days_ago
 from ..logs import keep_text
@@ -57,7 +57,7 @@ def help_sections(cfg, switches, picked=None, issues=()):
         ("item", "^G  ^R  ^L  ^C", "settings, reload list, redraw, quit"),
         ("section", "Search"),
         ("item", "ab12s34  ab 12 s34", "each piece starts a part of the name (ab-12-s34-w4)"),
-        ("item", "'10.1.2  *-l1  w3|w4", "exact text; pattern over a whole column; either"),
+        ("item", "*-l1  w3|w4", "pattern over a whole column; either one"),
         ("item", "type:core  location:", "a CSV column contains / is empty"),
         ("item", "-test  -type:edge", "exclude"),
         ("item", "ping:down  ssh:failed", "results: up down wait / ok failed, or none"),
@@ -80,7 +80,7 @@ def help_sections(cfg, switches, picked=None, issues=()):
         ("item", "^G l  ^G f", "session log on/off (panes too); this session's log files"),
         ("section", "Terminal servers (%s)" % (", ".join(cfg.console_hosts) or "off")),
         ("item", "Enter (ssh)", "asks the lines (12 = port %d; several: 3 7 12 = one tmux pane each)"
-                                % (cfg.console_port_base + 12)),
+                                % (PORT_BASE + 12)),
         ("item", "Tab + ssh", "mark terminal servers (and other devices): one tmux session for all"),
         ("item", ConsoleLogin.EXIT_NAME, "back to TRuffle / close a console pane - log out of the device FIRST"),
         ("section", "Setup"),

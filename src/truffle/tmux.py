@@ -14,6 +14,7 @@ from .terminal import terminal_size
 from .theme import eight as eight_colour
 
 MAX_PANES = 9
+HISTORY_LIMIT = 20000          # scrollback lines a TRuffle pane keeps
 SESSION_PREFIX = TMUX_PREFIX
 TMUX_ERRORS = (RuntimeError, OSError, subprocess.SubprocessError)
 # Panes start in the tmux SERVER's environment; these decide where a pane reads and writes.
@@ -269,9 +270,9 @@ class PaneTarget(object):
 
 
 def pane_command(cfg, socket_path, ticket, host, name, console=None, login="radius", user=None):
-    """TRuffle in --pane mode: the ticket, never the password.  console: (line, login[,
-    server login]) for a terminal-server line; login: a saved device's (D56) and user its
-    ssh user, for when the ticket cannot be fetched.  (new-session and split-window do not
+    """TRuffle in --pane mode: the ticket, never the password.  console: (line, login) for
+    a terminal-server line; login: a saved device's (D56) and user its ssh user, for when the
+    ticket cannot be fetched.  (new-session and split-window do not
     expand tmux formats, so shell quoting is enough.)"""
     argv = ["env"] + ["%s=%s" % (k, os.environ[k]) for k in PANE_ENV if os.environ.get(k)]
     argv += [sys.executable, LAUNCHER]
@@ -280,8 +281,6 @@ def pane_command(cfg, socket_path, ticket, host, name, console=None, login="radi
     argv += cfg.live.pane_args()         # what is switched on right now, Ctrl-G included
     if console:
         argv += ["--pane-console", str(console[0]), console[1]]
-        if console[2:] == ("local",):
-            argv += ["--pane-server-login", "local"]     # only for the note in the pane (D54)
     if login != "radius":
         argv += ["--pane-login", login]
     if user:
@@ -320,7 +319,7 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
             user = held.get(login)
         ticket = handover.issue(dev.host, switch=target.console, login=login, user=user)
         command = pane_command(cfg, handover.path, ticket, dev.host, dev.name,
-                               (target.line, mode, server_mode) if target.console else None, login, user)
+                               (target.line, mode) if target.console else None, login, user)
         out = tmux_run(*(list(where) + ["-P", "-F", "#{pane_pid} #{pane_id}", command]))
         pid, _, pane_id = out.strip().partition(" ")
         handover.bind(ticket, int(pid or 0))
@@ -335,8 +334,7 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
         # and the terminal's scrollbar cannot reach any of it).  A SESSION option, so the
         # user's other tmux sessions are untouched.  Set before the splits: tmux 3.x
         # applies it to the pane that already exists, an older one only to later panes.
-        if cfg.tmux_history:
-            tmux_try("set-option", "-t", session, "history-limit", str(cfg.tmux_history))
+        tmux_try("set-option", "-t", session, "history-limit", str(HISTORY_LIMIT))
         for target in targets[1:]:
             start(target, "split-window", "-t", session)
             tmux_try("select-layout", "-t", session, "tiled")

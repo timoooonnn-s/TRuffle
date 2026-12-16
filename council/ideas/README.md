@@ -29,7 +29,7 @@ Every idea is measured against the standing rules in [COUNCIL.md](../COUNCIL.md#
 | LLDP neighbours, jump to neighbour | idea | Fabric Engine-specific parsing |
 | Tree view by site / location | idea | |
 | Copy IP to clipboard (OSC 52) | idea | works in Tabby, partly in PuTTY. The only reason to want a pointer back |
-| ~~Mouse support~~ | **REMOVED** (D29): cost Shift-to-select daily for a rarely used click | |
+| ~~Mouse support~~ | **REMOVED from the curses screen** (D29); **the tmux sessions turn it ON** (2026-12-15): the user navigates tmux by mouse, which reverses D29's trade. `Ctrl-b m` drops it | |
 | ~~Session logging: keep or cut?~~ | **KEPT**: used daily (user, 2026-10-25) | |
 | Live monitor (repeat the ping of the marked switches every N minutes) | **probably not**: the network already has good monitoring, and the noise concern applies | |
 | Active SSH reachability test | **rejected** (D20): too noisy, the monitoring noticed it | |

@@ -140,9 +140,9 @@ class Actions(object):
             self.ssh(cli_only[0])
             return set([cli_only[0].key])
         dev, line = with_lines[0][0], with_lines[0][1][0]
-        self._connect(dev, "%s line %d" % (dev.name, line), lambda login: console_user(self.cfg, login.user, line),
+        self._connect(dev, "%s line %d" % (dev.name, line), lambda login: console_user(login.user, line),
                       console=lambda: ConsoleLogin(*self.switch_login(mode), mode=mode, server_mode=server_mode,
-                                                   wait=self.cfg.console_login_wait, notes=self.screen.notes()),
+                                                   notes=self.screen.notes()),
                       mode=mode, server_local=server_mode == "local")
         return set([dev.key])
 
@@ -154,7 +154,7 @@ class Actions(object):
         user = self.creds.own.user if self.creds.own else (self.creds.last_user or self.cfg.user or "user")
         local = self.creds.local.user if self.creds.local else None
         server_user = self.creds.server.user if self.creds.server else (self.creds.last_server_user or None)
-        choice = console_dialog(self.screen, self.cfg, [(s.name, lines_text(r[0])) for s, r in zip(servers, remembered)],
+        choice = console_dialog(self.screen, [(s.name, lines_text(r[0])) for s, r in zip(servers, remembered)],
                                 remembered[0][1], user, local, others, remembered[0][2], server_user)
         if choice is not None:
             for s, ls in zip(servers, choice[0]):
@@ -309,7 +309,7 @@ class Actions(object):
 
         def pane_user(t):
             if t.console:
-                return console_user(self.cfg, (server or own).user, t.line)
+                return console_user((server or own).user, t.line)
             return {"radius": own, "local": local}.get(t.dev.login, t.dev).user
 
         self.panes.add(session, panes, pane_user)

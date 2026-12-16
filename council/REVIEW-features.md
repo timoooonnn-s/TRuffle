@@ -119,7 +119,7 @@ These came up before and were decided; they are listed so the discussion does no
 
 | Topic | Decision |
 |---|---|
-| Mouse support | removed (D29): it cost Shift-to-select every day |
+| Mouse support | removed (D29), **reversed 2026-12-15**: D29 assumed keyboard navigation, so tmux holding the mouse was pure loss. The user navigates tmux BY MOUSE, which inverts the trade - TRuffle's own tmux sessions set `mouse on` and bind `Ctrl-b m` to drop it for a Shift-free selection. TRuffle's curses screen still takes no mouse |
 | Latency / `MS` column | removed (D36): ping is a reachability check |
 | traceroute | removed (D18) |
 | Active SSH probing | rejected (D20) |
@@ -183,4 +183,7 @@ non-switch devices today are the terminal servers.
 | B7 PLAN.md | cut down to what is open |
 
 Not decided, so unchanged: C3 (the `--check` exit codes stay documented), M7 "down since", M8 clipboard -
-both listed under "Next" in PLAN.md as candidates.
+both listed as candidates and neither built.
+
+*(2026-12-16: `PLAN.md` was deleted in the second feature review - it had rotted twice.  What was
+still open in it moved to [KNOWLEDGE.md](KNOWLEDGE.md).)*

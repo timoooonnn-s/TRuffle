@@ -18,9 +18,10 @@ derived, and so are the 8-colour and the no-colour versions.  The old palette wa
 of 51 entries written out twice, once for 256 colours and once for 8, which is the reason
 there was only ever one theme.
 
-Anything on the SCREEN can still be overridden by name in an [overrides] section, so a theme
-is never stuck with a blend it does not like.  The tmux and ssh-highlight colours are not in
-that list: they come straight from the roles, so changing the role is the way to change them.
+A theme is thirteen roles and nothing else.  There was an [overrides] section for naming a
+derived colour by hand; it is gone (feature review 2026-12-16).  Nobody used one, and a theme
+that needs it is evidence the derivation is wrong for everyone - which is worth fixing once
+here rather than working around in every theme file.
 
 The default theme is built in, so a missing or broken theme file never stops the program:
 whatever it lacks or gets wrong falls back to this one, with a message saying what."""
@@ -30,7 +31,7 @@ import os
 import re
 
 from . import THEME_FOLDER, private_dir
-from .colour import DEFAULT, basic, mix, readable, shade
+from .colour import DEFAULT, basic, mix, readable
 
 # A theme names these, and nothing else is required.  (fg, bg, flags); bg DEFAULT = the
 # terminal's own, which is what makes a theme work on a light and a dark terminal alike.
@@ -192,9 +193,8 @@ def derive(roles):
         "field_idle": fg_on(field[0], mix(field[1], panel_bg, 0.45), field[2]),
     }
     # Several names, one colour.  They are separate names because the UI draws them in
-    # different places and an [overrides] section can part them - a theme that wants its
-    # hints quieter than its ages can say so - but nothing should have to write the same
-    # colour out five times to get that.
+    # different places and may yet want parting - a theme whose hints are quieter than its
+    # ages, say - but nothing should have to write the same colour out five times.
     for spec, names in ((dim, ("brand_sub", "info", "hint", "placeholder", "age")),
                         (branded, ("brand", "key", "head", "prompt", "marker")),
                         (panel_text, ("win_title", "win_label", "win_key"))):
@@ -397,15 +397,11 @@ def load_theme(key):
         except ThemeError:
             bad.append("colours.%s" % name)
 
+    if parser.has_section("overrides"):
+        # Said, not ignored: a theme file written against the old section would otherwise
+        # look like it still works.
+        bad.append("[overrides] (dropped - a theme is its thirteen roles)")
     theme = Theme(key, look, colours)
-    for name, value in section(parser, "overrides").items():
-        if name not in theme.palette:
-            bad.append("overrides.%s" % name)
-            continue
-        try:
-            theme.palette[name] = parse_colour(value)
-        except ThemeError:
-            bad.append("overrides.%s" % name)
 
     problem = None
     if bad:

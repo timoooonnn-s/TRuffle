@@ -84,10 +84,6 @@ class Credentials(object):
         return [(slot, label, getattr(self, slot).user)
                 for slot, label in SLOTS if getattr(self, slot) is not None]
 
-    @property
-    def held(self):
-        return bool(self.held_logins())
-
     def forget(self, slot=None):
         """Drop the login in `slot`, or every one of them.  Returns the names of what
         went: one mistyped login used to cost you all three (user, 2026-12-08)."""

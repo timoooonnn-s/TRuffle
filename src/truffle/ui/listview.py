@@ -111,10 +111,10 @@ class ListView(object):
         put(scr, y, 2, sym["prompt"], th.prompt)
         x = 5
         for part in re.split(r"(\s+)", query[-(w - 9):]):
-            neg = part[:1] if len(part) > 1 and part[0] in "-'" else ""
+            neg = part[:1] if len(part) > 1 and part[0] == "-" else ""
             body = part[len(neg):]
             name, sep, value = body.partition(":")
-            neg_attr = th.err if neg == "-" else th.key
+            neg_attr = th.err
             if known_field(body.lower(), self.list.fields):
                 pieces = [(neg, neg_attr), (name + sep, th.key), (value, th.text)]
             else:

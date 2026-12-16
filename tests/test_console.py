@@ -32,21 +32,21 @@ class TestConsole(TempDir):
         self.assertFalse(console.is_console_server(cfg, self.dev("ab-12-ts1-01")))
 
     def test_line_to_username(self):
-        cfg = config.load_config(args())
-        self.assertEqual(console.parse_console_line(cfg, "12"), 12)
-        self.assertEqual(console.parse_console_line(cfg, " 7 "), 7)
+        self.assertEqual(console.parse_console_line("12"), 12)
+        self.assertEqual(console.parse_console_line(" 7 "), 7)
         for bad in ("", "0", "abc", "1 2", "1234", "-1", "12a"):
-            self.assertIsNone(console.parse_console_line(cfg, bad), bad)
-        self.assertEqual(console.console_user(cfg, "timmy", 12), "timmy:7012")
-        self.assertEqual(console.console_user(cfg, "timmy", 1), "timmy:7001")
-        self.assertTrue(config.valid_user(console.console_user(cfg, "timmy", 12)))
+            self.assertIsNone(console.parse_console_line(bad), bad)
+        self.assertEqual(console.console_user("timmy", 12), "timmy:7012")
+        self.assertEqual(console.console_user("timmy", 1), "timmy:7001")
+        self.assertTrue(config.valid_user(console.console_user("timmy", 12)))
 
-    def test_the_login_template_is_fixed_now(self):
-        """console_login / console_port_base left truffle.conf (review 2026-12-06): an old
-        file that sets them still loads, and the template stays user:<7000 + line>."""
+    def test_an_old_config_that_still_sets_the_login_template_loads(self):
+        """console_login / console_port_base left truffle.conf (review 2026-12-06) and are
+        constants now.  An old file that still sets them starts TRuffle and is ignored."""
         cfg = config.load_config(args(config=self.write("c.conf", "[truffle]\nconsole_login = {user}:port{port}\n"
                                                                "console_port_base = 0\n")))
-        self.assertEqual(console.console_user(cfg, "timmy", 5), "timmy:7005")
+        self.assertEqual([r.rpartition(": ")[2] for r in cfg.retired], ["console_login", "console_port_base"])
+        self.assertEqual(console.console_user("timmy", 5), "timmy:7005")
 
     def test_last_lines_and_login_are_remembered_per_terminal_server(self):
         st = state.UserState(os.path.join(self.tmp, "state"))
@@ -72,12 +72,11 @@ class TestConsole(TempDir):
         self.assertEqual(st.console_choice("ab-12-ts3-01"), ([], "radius", "radius"))
 
     def test_several_lines(self):
-        cfg = config.load_config(args())
         for text, lines in (("12", [12]), ("3 7 12", [3, 7, 12]), ("3,7, 12", [3, 7, 12]),
                             ("3-5 12", [3, 4, 5, 12]), ("12 3 12", [12, 3]), (" 4-4 ", [4])):
-            self.assertEqual(console.parse_console_lines(cfg, text), (lines, None), text)
+            self.assertEqual(console.parse_console_lines(text), (lines, None), text)
         for bad in ("abc", "5-3", "0", "3 x", "1-200", "-4", "3--5"):
-            lines, why = console.parse_console_lines(cfg, bad)
+            lines, why = console.parse_console_lines(bad)
             self.assertIsNone(lines, bad)
             self.assertTrue(why, bad)
         self.assertEqual(console.lines_text([3, 7, 12]), "3 7 12")
@@ -125,9 +124,8 @@ class TestConsole(TempDir):
         """A terminal server is a switch too: it has a CLI and its ports need configuring.
         An empty field is how you say "no line, the server itself", and the caller treats
         [] as the plain ssh it is - no :port in the username, no login behind a line."""
-        cfg = config.load_config(args())
         for text in ("", " ", "\t"):
-            self.assertEqual(console.parse_console_lines(cfg, text), ([], None), repr(text))
+            self.assertEqual(console.parse_console_lines(text), ([], None), repr(text))
         self.assertEqual(console.lines_text([]), "")
 
 

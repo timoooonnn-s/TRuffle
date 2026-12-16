@@ -64,16 +64,10 @@ Leave a role out and the built-in theme's is used, so a half-finished theme stil
 
 ## Changing something that was derived
 
-Any derived name can be set by hand:
-
-```ini
-[overrides]
-banner3 = 68 - b
-win_frame = 231 60
-```
-
-You should not often need to. If you do, the derivation is probably wrong for everyone —
-say so rather than overriding it in every theme.
+You cannot, and that is the point: a theme is its thirteen roles. If a derived colour is
+wrong for your theme it is probably wrong for everyone, so say so and it gets fixed in
+`derive()` once, instead of being worked around in every theme file. (There used to be an
+`[overrides]` section. Nobody used one; a file that still has it is told it is ignored.)
 
 ## Checking it
 

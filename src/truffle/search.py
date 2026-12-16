@@ -1,14 +1,14 @@
 """The search language (README "Search"; D12, D16, D34): every space-separated term must
-match.  word = every piece starts a segment (ab12s34 = ab-12-s34-..); 'word = exact;
-* ? = pattern over a whole column; field:value; ping:/ssh:/is:; -term excludes; @name = a
-group's devices; a|b = either, inside one term.
+match.  word = every piece starts a segment (ab12s34 = ab-12-s34-..); * ? = pattern over
+a whole column; field:value; ping:/ssh:/is:; -term excludes; @name = a group's devices;
+a|b = either, inside one term.
 
 A group is also a ROW of its own above the devices (`matching_groups`), which is what a
 bare `@` and a part of a name like `lab` find - the filters here only ever match devices.
 
-(`~word`, the loose match D39 kept around, is gone: with eight other forms to remember it
-was the one nobody reached for, and the names it loosened are exactly the ones `*` filters
-on purpose.)"""
+Two forms were dropped as unused: `~word` (D39's loose match - the names it loosened are
+exactly the ones `*` filters on purpose) and `'word` (plain text, no splitting: it and the
+fuzzy default patched each other from opposite sides, and `*` covers what it was for)."""
 
 import fnmatch
 
@@ -167,8 +167,8 @@ def field_value_match(value, cell):
 
 def exact_term(token, fields, status, recent, marked=(), exact=False):
     """Every non-fuzzy term -> test function returning True / False.  exact: the field
-    value is matched as plain text only - for 'exact, and for an exclude (D16: a
-    forgiving exclude hides far too much)."""
+    value is matched as plain text only - for an exclude (D16: a forgiving exclude hides
+    far too much)."""
     name, sep, value = token.partition(":")
     if sep:
         if name == "is":
@@ -242,7 +242,7 @@ def compile_query(query, fields, status, recent, marked, groups=None):
         # "@" alone asks for the GROUPS (the rows matching_groups makes), so no device is
         # one: it used to be read as a term not yet typed, and showed the whole list, while
         # "@l" already showed none of it.
-        if token.strip("'-|@") == "" and token != "@":    # just started typing: no filter yet
+        if token.strip("-|@") == "" and token != "@":     # just started typing: no filter yet
             continue
         negate = len(token) > 1 and token.startswith("-")
         if negate:
@@ -251,8 +251,6 @@ def compile_query(query, fields, status, recent, marked, groups=None):
         for alt in alternatives(token, fields):
             if alt.startswith("@"):
                 alts.append((False, group_term(group_name(alt, groups), groups)))
-            elif alt.startswith("'") and len(alt) > 1:
-                alts.append((False, exact_term(alt[1:], fields, status, recent, marked, exact=True)))
             elif known_field(alt, fields) or (negate and not has_wildcard(alt)):
                 # an excluded word stays exact: a fuzzy exclude hides far too much (D16)
                 alts.append((False, exact_term(alt, fields, status, recent, marked, exact=negate)))

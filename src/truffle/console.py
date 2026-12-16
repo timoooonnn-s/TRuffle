@@ -12,6 +12,8 @@ from .terminal import Notes
 LOGIN_PROMPT = re.compile(r"\b(?:login|user(?:\s?name)?)\s*:\s*$", re.IGNORECASE)
 LOGIN_REFUSED = re.compile(r"login incorrect|authentication failed|incorrect password|invalid password",
                            re.IGNORECASE)
+PORT_BASE = 7000             # a line number + this is the port: line 12 -> timmy:7012
+LOGIN_WAIT = 240             # seconds for a device behind a terminal server to answer
 CONSOLE_QUIET = 1.0          # the terminal server says nothing for this long: it let us in
 CONSOLE_WAKE = 5.0           # seconds for the line to show its login prompt after Enter
 CONSOLE_WAITING_NOTE = 8.0   # no answer this long after the password: say why it takes so long
@@ -69,15 +71,15 @@ def is_console_name(cfg, name):
                               for column, pattern in console_patterns(cfg) if column is None)
 
 
-def parse_console_line(cfg, text):
+def parse_console_line(text):
     """'12' -> 12, or None when it is not a line this terminal server can have."""
     text = text.strip()
     if not re.match(r"^[0-9]{1,3}$", text) or int(text) < 1:
         return None
-    return int(text) if cfg.console_port_base + int(text) <= 65535 else None
+    return int(text) if PORT_BASE + int(text) <= 65535 else None
 
 
-def parse_console_lines(cfg, text):
+def parse_console_lines(text):
     """'3 7 12', '3,7,12' or '3-5 12' -> ([3, 7, 12], None) in the order typed, each once;
     or (None, why).  Several lines open one tmux pane each (D51).
 
@@ -92,8 +94,8 @@ def parse_console_lines(cfg, text):
         if not token:
             continue
         first, dash, last = token.partition("-")
-        a = parse_console_line(cfg, first)
-        b = parse_console_line(cfg, last) if dash else a
+        a = parse_console_line(first)
+        b = parse_console_line(last) if dash else a
         if a is None or b is None or b < a:
             return None, "'%s' is not a line number (e.g. 12, or 3-5)" % token
         if b - a >= 100:
@@ -107,11 +109,9 @@ def lines_text(lines):
     return " ".join(str(n) for n in lines or ())
 
 
-def console_user(cfg, user, line):
-    """The username for the terminal server: timmy + line 12 -> timmy:7012.
-    str.replace, not str.format: the template cannot reach anything but these two."""
-    port = cfg.console_port_base + line
-    return cfg.console_login.replace("{user}", user).replace("{port}", str(port))
+def console_user(user, line):
+    """The username for the terminal server: timmy + line 12 -> timmy:7012."""
+    return "%s:%d" % (user, PORT_BASE + line)
 
 
 class ConsoleLogin(object):
@@ -130,10 +130,7 @@ class ConsoleLogin(object):
     # Not Ctrl-]: that is AltGr on a Swiss keyboard.
     EXIT_KEY, EXIT_NAME = b"\x11", "Ctrl-Q"
 
-    # wait: seconds for the device behind the terminal server to answer.  pane.py passes
-    # Config.console_login_wait, whose default is this same 240 - `console_login_wait`
-    # was retired as an option, not as a value, so the two have to agree.
-    def __init__(self, user=None, password=None, mode="manual", wait=240,
+    def __init__(self, user=None, password=None, mode="manual", wait=LOGIN_WAIT,
                  quiet=CONSOLE_QUIET, wake=CONSOLE_WAKE, notes=None, server_mode="radius"):
         self.user, self.password, self.mode = user, password, mode
         self.server_mode = server_mode   # who logged in at the terminal server - for the note only

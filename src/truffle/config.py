@@ -41,9 +41,10 @@ DEFAULTS = {
     "highlight": "yes",
     "highlight_command": "",    # empty: our own colouring.  e.g. "ct" for ChromaTerm
 }
-# Options the config review of 2026-12-06 took out: now fixed values (the Config defaults
-# below) or gone with their feature.  An old truffle.conf that still sets one keeps
-# working - the value is ignored, and `truffle --check` says so.
+# Options the config review of 2026-12-06 took out.  They are constants now, each in the
+# module that uses it (session.CONNECT_TIMEOUT, ping.PING_TIMEOUT, tmux.HISTORY_LIMIT,
+# console.PORT_BASE / LOGIN_WAIT), or gone with their feature.  An old truffle.conf that
+# still sets one keeps working: the value is ignored and the help page names the line.
 RETIRED_OPTIONS = ("data_max_age_days", "manual_user", "ssh_fallback", "connect_timeout", "ping_timeout",
                    "tmux_history", "tmux_mouse", "console_login", "console_port_base", "console_login_wait")
 PATH_OPTIONS = ("data", "log_dir", "state_dir")       # relative = relative to the file that set it
@@ -61,18 +62,21 @@ class Runtime:
     read it for any of these: a Ctrl-G change in TRuffle does not touch the file, so a pane
     that read the file would disagree with the window that started it.
 
-    `pane_args` is what keeps the two in step: add a field here and give it a flag, and
-    every pane is told about it.  Listing the flags at the call site is how one gets
-    forgotten."""
+    `pane_args` is what keeps the two in step: add a field here and put it in SWITCHES (an
+    on/off) or VALUES (a setting with a value), and every pane is told about it.  Listing
+    the flags at the call site is how one gets forgotten."""
     session_log: bool
     debug: bool
     charset_setting: str        # auto / unicode / ascii
     theme: str                  # themes/<theme>.conf - the one picked in Ctrl-G wins
     highlight: bool             # colours in what ssh shows (^G then c switches it)
 
-    # field -> the `truffle --pane` flag that switches it on.  A field with a value rather
-    # than an on/off (the charset, the theme) is handled in pane_args below.
-    FLAGS = (("session_log", "--log"), ("debug", "--debug"), ("highlight", "--highlight"))
+    # What a pane is told, as data rather than as a line of code per field: a SWITCH is its
+    # flag when the field is true, a VALUE is its flag followed by the value.  Only the
+    # charset is left out, because what goes over is not the setting ("auto") but what
+    # TRuffle is SHOWING - a pane is told, it does not resolve it a second time.
+    SWITCHES = (("session_log", "--log"), ("debug", "--debug"), ("highlight", "--highlight"))
+    VALUES = (("theme", "--theme"),)
 
     @property
     def charset(self):
@@ -81,10 +85,12 @@ class Runtime:
 
     def pane_args(self):
         """The arguments that tell one tmux pane what is switched on right now."""
-        argv = [flag for name, flag in self.FLAGS if getattr(self, name)]
+        argv = [flag for name, flag in self.SWITCHES if getattr(self, name)]
         if self.charset == "ascii":
             argv.append("--ascii")          # what TRuffle shows now, Ctrl-G included
-        return argv + ["--theme", self.theme]
+        for name, flag in self.VALUES:
+            argv += [flag, str(getattr(self, name))]
+        return argv
 
 
 @dataclasses.dataclass
@@ -106,13 +112,6 @@ class Config:
     tmux: bool
     console_hosts: list         # lower-case name patterns of terminal servers
     highlight_command: list     # [] = our own colouring, else e.g. ChromaTerm: ct
-    # Fixed since the config review (2026-12-06) - no longer in truffle.conf:
-    connect_timeout: int = 10           # seconds for a device to answer the ssh connection
-    ping_timeout: int = 1               # seconds for a ping reply
-    tmux_history: int = 20000           # scrollback lines per TRuffle tmux pane
-    console_login: str = "{user}:{port}"    # the terminal-server login: timmy + line 12 -> timmy:7012
-    console_port_base: int = 7000
-    console_login_wait: int = 240       # seconds for a device behind a terminal server to answer
     retired: list = dataclasses.field(default_factory=list)    # retired options truffle.conf still sets
     config_file: str = None     # --config FILE, passed on to tmux panes
     started: float = dataclasses.field(default_factory=time.time)   # logs since then are "this session's"

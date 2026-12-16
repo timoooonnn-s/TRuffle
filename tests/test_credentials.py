@@ -69,7 +69,7 @@ class TestLocalAccountForDevices(unittest.TestCase):
         self.assertEqual(c.last_local_user, "labadmin")          # pre-filled when it is asked again
         self.assertEqual(c.forget("local"), [])                  # already gone: nothing went
         self.assertEqual(c.forget(), ["RADIUS login", "terminal server account"])
-        self.assertFalse(c.held)
+        self.assertEqual(c.held_logins(), [])
 
     def test_the_rows_that_drop_a_login_name_the_user_it_logs_in_as(self):
         """Which one you mistyped is the question Ctrl-G has to answer, so each row carries
@@ -128,9 +128,9 @@ class TestTerminalServerAccount(unittest.TestCase):
 
     def test_held_and_forgotten_with_the_others(self):
         c = credentials.Credentials(600)
-        self.assertFalse(c.held)
+        self.assertEqual(c.held_logins(), [])
         c.set_server("labts", "lab123")
-        self.assertTrue(c.held)
+        self.assertEqual([slot for slot, _, _ in c.held_logins()], ["server"])
         self.assertEqual(c.last_server_user, "labts")
         c.set_own("timmy", "secret")
         c.forget()                                   # Ctrl-G p: everything goes

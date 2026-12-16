@@ -2,7 +2,7 @@
 
 | Seat | Role | Mandate |
 |---|---|---|
-| **Drafter** | Chair | Owns the current plan (`PLAN.md`), turns decisions into concrete next steps, leads the others, and closes debates |
+| **Drafter** | Chair | Turns decisions into concrete next steps, leads the others, and closes debates |
 | **Architect** | Builder | Writes the code, owns the structure and the implementation choices |
 | **Researcher** | Knowledge | Investigates every open question and maintains `KNOWLEDGE.md` |
 | **Critic** | Second thought | Challenges a step only when there is a real mistake or gap. Once a decision is made, it is accepted |

@@ -242,7 +242,6 @@ with `*` and `?`.
 | `ab12s34`, `bc01` | each piece starts a later part: `ab12s34` finds `ab-12-s34-w4`, `bc01` finds `ber-core-01`. A piece inside a part never matches, so `w4` does not find `wx-x4-sxx-xx` and `a4` does not find `ab-12-s34-w4` |
 | `@`, `@core`, `core` | a saved [group](#groups) as a **row** with its devices beside it, above the device rows: `@` lists every group, anything shorter than a full name lists the ones it is part of. `Enter` on the row opens that group |
 | `@core-ber` | a group's **devices**, in pane order - the whole name, and as a filter with other terms (`@core-ber ping:down`) |
-| `'10.1.2` | exactly this text (a leading `'` also switches the splitting off) |
 | `*-l1`, `??-??-s??-w3` | **pattern:** `*` = anything, `?` = one character, matched against a **whole** column. This is how you filter by role: `*-l1` finds `ab-12-s34-l1` and **not** `...-l11`, which a plain word can't tell apart. A name like `sw1.example.net` also matches on just `sw1`, so you don't have to write `*-l1.*` |
 | `w3\|w4` | **either one.** Space stays AND, so OR goes inside one term: `ab-* w3\|w4` = site `ab` **and** (`w3` **or** `w4`). Works with fields too: `ping:up\|wait` |
 | `type:core` | the CSV column `type` contains "core", or matches it like a plain word (`name:bc01` finds `ber-core-01`). Works for **every** column, even ones not in the table, and for the names you gave columns in `columns` (`LOCATION:berlin`) |
@@ -311,8 +310,7 @@ is:marked            see the pile — then ssh opens them all (see below)
 follow-up list (`Ctrl-A`, ping again to re-check just those), and `ssh:failed` is the "I tried and it didn't
 work" list — **details** shows the reason for each.
 
-**`'` turns a word back into plain text** (`'10.1.2`), and **ESC steps back one layer at a time**: first the
-search, then a running ping, then the marks.
+**ESC steps back one layer at a time:** first the search, then a running ping, then the marks.
 
 ## Several devices at once (tmux)
 

@@ -1,10 +1,10 @@
 """`truffle --pane ...`: what runs inside one tmux pane.  Fetch the login once, connect,
 record the outcome, then the pane closes.  With --pane-console LINE LOGIN the pane is one
 line of a terminal server (D51): ssh as user:<port>, then the device's login behind it.
-The user:<port> login is yours or the terminal server's local account (D54) - the ticket
-holds the one to use, --pane-server-login only says which for the note.  --pane-login: a
-saved device that takes the device's local account or a manual login (D56), with
---pane-user its ssh user for when the ticket cannot be fetched."""
+The user:<port> login is yours or the terminal server's local account (D54); the ticket
+holds the one to use and says which it was.  --pane-login: a saved device that takes the
+device's local account or a manual login (D56), with --pane-user its ssh user for when the
+ticket cannot be fetched."""
 
 import json
 import os
@@ -52,8 +52,7 @@ def fetch_login(socket_path, ticket, wait=BIND_WAIT):
     return login
 
 
-def pane_main(cfg, socket_path, ticket, host, name, console=None, server_mode="radius", login_kind="radius",
-              user=None):
+def pane_main(cfg, socket_path, ticket, host, name, console=None, login_kind="radius", user=None):
     """console: (line, login) - this pane is that line of the terminal server `name`.
     login_kind / user: a saved device's login and, unless it is yours, its ssh user."""
     notes = Notes(os.environ.get("TERM", "dumb") not in ("", "dumb"), CHARSETS[cfg.live.charset]["gt"])
@@ -77,14 +76,16 @@ def pane_main(cfg, socket_path, ticket, host, name, console=None, server_mode="r
     label, ssh_user, switch_login = name, user, None
     if console:
         line, mode = int(console[0]), console[1]
-        label, ssh_user = "%s line %d" % (name, line), console_user(cfg, user, line)
+        label, ssh_user = "%s line %d" % (name, line), console_user(user, line)
         switch = (login.get("switch_user") or None, login.get("switch_password") or None)
+        # Which account got us into the terminal server - for the note, and the ticket is
+        # what knows it ("radius" as well when the ticket never arrived).
+        server_mode = login.get("server_mode") or "radius"
         if mode != "manual" and switch[0] is None:
             problems.append("No %s login for the device - you log in there yourself." % mode)
 
         def switch_login():
-            return ConsoleLogin(switch[0], switch[1], mode, cfg.console_login_wait, notes=notes,
-                                server_mode=server_mode)
+            return ConsoleLogin(switch[0], switch[1], mode, notes=notes, server_mode=server_mode)
     if record:                     # before anything is shown, so nothing is missed
         error = record_pane(cfg, os.environ.get("TMUX_PANE", ""), label, host, ssh_user)
         problems = ([error] if error else []) + problems

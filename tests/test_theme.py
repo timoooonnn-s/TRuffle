@@ -196,16 +196,13 @@ class TestThemeFile(unittest.TestCase):
         self.assertEqual(got.key, theme.BUILTIN["key"])
         self.assertTrue(problem)
 
-    def test_an_override_replaces_a_derived_colour(self):
+    def test_an_old_overrides_section_is_named_not_ignored(self):
+        """It was dropped in the feature review of 2026-12-16.  A theme file that still has
+        one must say so - silently drawing something else is how a theme stays broken."""
         key = self.write("[overrides]\nbanner3 = 200 - b\n")
         got, problem = theme.load_theme(key)
-        self.assertIsNone(problem)
-        self.assertEqual(got.palette["banner3"], (200, DEFAULT, "b"))
-
-    def test_an_override_of_something_that_is_not_drawn_is_named(self):
-        key = self.write("[overrides]\nbanner9 = 200\n")
-        got, problem = theme.load_theme(key)
-        self.assertIn("overrides.banner9", problem)
+        self.assertIn("[overrides]", problem)
+        self.assertEqual(got.palette["banner3"], theme.builtin().palette["banner3"])
 
     def test_only_a_single_character_may_replace_a_symbol(self):
         key = self.write("[theme]\nrule = ---\nmarker = |\n")

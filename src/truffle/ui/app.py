@@ -19,7 +19,7 @@ import time
 from ..credentials import Credentials
 from ..inventory import valid_host
 from ..logs import keep_text, logs_since, prune_logs
-from ..ping import BatchPing
+from ..ping import PING_TIMEOUT, BatchPing
 from ..console import is_console_name, is_console_server
 from ..results import PING_UP
 from ..config import highlight_problem
@@ -418,10 +418,10 @@ class App(object):
         if len(hosts) > PING_CONFIRM and not self.screen.confirm(
                 "Ping", "Ping %d devices at once?" % len(hosts),
                 ("About %d s with %d at a time. ESC with an empty search cancels it."
-                 % (len(hosts) // BatchPing.MAX_THREADS * (self.cfg.ping_timeout + 1) + 1, BatchPing.MAX_THREADS),)):
+                 % (len(hosts) // BatchPing.MAX_THREADS * (PING_TIMEOUT + 1) + 1, BatchPing.MAX_THREADS),)):
             self.message("Ping not started - %d devices stay marked" % len(devices))
             return
-        self.batch = BatchPing(hosts, self.cfg.ping_timeout, self.results)
+        self.batch = BatchPing(hosts, PING_TIMEOUT, self.results)
         self.batch_label = devices[0].name if len(hosts) == 1 else None
         if self.batch_label is None:
             self.message("Pinging %d marked devices - ESC cancels" % len(hosts))

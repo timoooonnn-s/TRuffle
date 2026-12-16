@@ -11,6 +11,8 @@ import time
 from .results import CHECKED_STATES, PING_DOWN, PING_UP, WAIT
 from .terminal import which
 
+PING_TIMEOUT = 1             # seconds for a ping reply
+
 # Only "time=" proves an echo reply - an ICMP error also prints "bytes from" (D32).
 REPLY_RE = re.compile(r"\btime[=<]\s*[0-9]", re.IGNORECASE)
 

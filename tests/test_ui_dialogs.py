@@ -131,7 +131,7 @@ class TestConsoleDialog(DialogTest):
 
     def console(self, keys, servers=(("ab-12-ts1-01", ""),), **kw):
         cfg = config.load_config(args())
-        return dialogs.console_dialog(self.screen(keys), cfg, list(servers),
+        return dialogs.console_dialog(self.screen(keys), list(servers),
                                       kw.pop("mode", "radius"), "timmy", None, **kw)
 
     def test_a_line_comes_back(self):

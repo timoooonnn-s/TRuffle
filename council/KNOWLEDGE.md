@@ -181,3 +181,13 @@ A tmux pane reporting a failed login writes its timestamp into the shared state 
 whole seconds (`%d`), a pane that fails in the *same second* the password was typed looks **older** than
 that password, so the "is this failure about the password I am holding?" test fails and nothing happens.
 Sub-second stamps fix it. Only the end-to-end test surfaced this - reading the code did not.
+
+### Still to confirm on RHEL (2026-12-16, from the retired PLAN.md)
+`PLAN.md` was deleted in the feature review of 2026-12-16: it had rotted twice, most recently
+carrying field-test boxes for `Ctrl-E` CSV export and `truffle --check` after both were cut.
+What was genuinely still open in it, and is not recorded anywhere else:
+
+- A `#(...)` in a device name on RHEL's tmux: the pane title and the log header must show it
+  literally and run nothing (D44 #3, D57 #4 - only tmux 3.8 has been tried).
+- Devices saved with 2.4.0 still reachable after an update (the `admin@` ones are manual now).
+- A lab box without RADIUS saved as `Login <local>`: the console's local account gets you in.

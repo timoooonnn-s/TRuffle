@@ -28,7 +28,6 @@ class TestConfig(TempDir):
         cfg = config.load_config(args(config=conf))
         self.assertEqual(cfg.retired, ["%s: %s" % (conf, k) for k in
                                        ("data_max_age_days", "tmux_mouse", "ssh_fallback", "connect_timeout")])
-        self.assertEqual(cfg.connect_timeout, 10)          # the fixed value, not the old setting
         self.assertEqual(config.load_config(args()).retired, [])
 
     def test_the_logs_follow_the_state_folder(self):

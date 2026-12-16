@@ -69,10 +69,7 @@ class TestSearchSyntax(unittest.TestCase):
     def test_fuzzy_and_exact(self):
         self.assertEqual(self.names("bc01"), ["ber-core-01"])                  # b..c..01 in order
         self.assertEqual(self.names("bt"), ["ber-test-01"])                    # b..t only in ber-test-01
-        self.assertEqual(self.names("'bc01"), [])                              # exact: not a substring
-        self.assertEqual(self.names("'core ber"), ["ber-core-01"])
         self.assertEqual(self.names("-tst"), self.names(""))                   # excludes are exact
-        self.assertEqual(self.names("'"), self.names(""))                      # just started an exact term
 
     def test_fuzzy_ranking_and_marks(self):
         found = {}
@@ -153,7 +150,7 @@ class TestPatternAndOrSearch(unittest.TestCase):
                          ["ab-12-s34-l1", "ab-12-s34-w4", "cd-34-s56-l1", "cd-34-s56-w4"])
 
     def test_a_half_typed_term_filters_nothing(self):
-        for partial in ("|", "'", "-", "-'", "w3|", "|w3"):
+        for partial in ("|", "-", "w3|", "|w3"):
             self.assertTrue(self.names(partial), "%r should not empty the list" % partial)
 
     def test_is_marked_shows_what_you_collected(self):
@@ -299,8 +296,7 @@ class TestRenamedColumns(unittest.TestCase):
         self.assertEqual(self.names("name:bc01"), ["ber-core-01"])
         self.assertEqual(self.names("location:mitte"), ["ber-core-01"])           # contained, as before
 
-    def test_exact_and_excluded_values_stay_exact(self):
-        self.assertEqual(self.names("'location:zhalt"), [])
+    def test_excluded_values_stay_exact(self):
         self.assertEqual(self.names("-location:zhalt"), ["ber-core-01", "ab-12-s34-w4"])
         self.assertEqual(self.names("-location:zh-alt"), ["ber-core-01"])
 

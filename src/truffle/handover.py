@@ -191,6 +191,11 @@ class Handover(object):
                 return "ERR already used"
             entry["fetched"] = True           # spent: nothing may return before the answer
         login = {"user": user, "password": password or ""}
+        if switch:
+            # Which account this pane reached the terminal server with: the pane names it in
+            # its note, and the ticket is the only thing that knows.  It used to travel as a
+            # command-line flag of its own, which is a lot of plumbing for one sentence.
+            login["server_mode"] = "local" if self.server_credentials is not None else "radius"
         if switch and self.switch_credentials is not None:
             switch_user, switch_password = self.switch_credentials()
             login.update(switch_user=switch_user or "", switch_password=switch_password or "")

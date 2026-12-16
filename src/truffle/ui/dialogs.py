@@ -4,7 +4,7 @@ Screen, reads keys until it is done and returns what was chosen - no TRuffle sta
 import os
 
 from ..config import valid_user
-from ..console import console_user, parse_console_lines
+from ..console import PORT_BASE, console_user, parse_console_lines
 from ..credentials import minutes_text
 from ..inventory import DEVICE_LOGINS, clean
 from ..state import CONSOLE_MODES, SERVER_MODES, valid_group_name
@@ -177,7 +177,7 @@ def save_dialog(screen, address, name, login, user, saved=False, error=None, is_
                 entry[which], error = edited, None
 
 
-def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, server_mode="radius",
+def console_dialog(screen, servers, mode, user, local_user, others=0, server_mode="radius",
                    server_user=None):
     """Which line of each terminal server, and the two logins - the server's own (D54) and
     the device behind the line (D47).  servers: [(name, lines typed last time), ...].  Up /
@@ -196,10 +196,10 @@ def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, serve
     keys = (("Enter", "connect"), ("Tab", "next"), (screen.sym["lr"], "login"), ("ESC", "cancel"))
     while True:
         mode, server_mode = CONSOLE_MODES[mi], SERVER_MODES[si]
-        parsed = [parse_console_lines(cfg, text)[0] for text in texts]      # [] = the server itself
+        parsed = [parse_console_lines(text)[0] for text in texts]      # [] = the server itself
         first = next((ls[0] for ls in parsed if ls), None)
         ts_user = user if server_mode == "radius" else server_user
-        who = (console_user(cfg, ts_user, first) if ts_user and first else
+        who = (console_user(ts_user, first) if ts_user and first else
                "%s:<port>" % ts_user if ts_user else "")
         panes = sum(len(ls) for ls in parsed if ls) + others
         if error:
@@ -209,10 +209,10 @@ def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, serve
                         % (panes, " (%d of them ssh)" % others if others else ""))
         elif not any(parsed):
             info = Note("No line: ssh to the terminal server's own CLI. A line is its port: 12 -> %d"
-                        % (cfg.console_port_base + 12))
+                        % (PORT_BASE + 12))
         else:
             info = Note("Line = the port on the terminal server: 12 -> %d. Several: 3 7 12"
-                        % (cfg.console_port_base + 12))
+                        % (PORT_BASE + 12))
         rows = [Entry(name if many else "Lines", texts[i], value_x=WIDE_VALUE_X, field_width=23,
                       extra="%d panes" % len(parsed[i]) if parsed[i] and len(parsed[i]) > 1 else "")
                 for i, (name, _) in enumerate(servers)]
@@ -247,7 +247,7 @@ def console_dialog(screen, cfg, servers, mode, user, local_user, others=0, serve
         elif key == "ENTER":
             chosen = []
             for i, text in enumerate(texts):
-                lines, why = parse_console_lines(cfg, text)
+                lines, why = parse_console_lines(text)
                 if lines is None:
                     field = lines_field = i
                     error = ("%s: %s" % (servers[i][0], why)) if many else why

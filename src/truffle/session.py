@@ -33,6 +33,7 @@ INTERRUPT_KEYS = (b"\x03", b"\x1c")           # Ctrl-C, Ctrl-\: "stop this conne
 CANNOT_RUN = "TRuffle: cannot run "
 PLAIN_SSH = ["ssh"]            # the ssh TRuffle uses when nothing is configured
 TICK = 0.2                     # the relay wakes at least this often (window size, console steps)
+CONNECT_TIMEOUT = 10           # seconds for a device to answer the ssh connection
 
 
 class EscapeStripper(object):
@@ -75,7 +76,7 @@ def build_ssh_argv(cfg, user, host, inject_password, command=None):
     # ssh uses the FIRST value it sees for an option: user options go first so they win.
     argv = list(command or cfg.ssh_command) + list(cfg.ssh_options)
     argv += ["-o", "StrictHostKeyChecking=accept-new",
-             "-o", "ConnectTimeout=%d" % cfg.connect_timeout,
+             "-o", "ConnectTimeout=%d" % CONNECT_TIMEOUT,
              "-o", "ServerAliveInterval=15",
              "-o", "ServerAliveCountMax=3"]
     if inject_password:
@@ -164,21 +165,6 @@ def _window_size(fd):
         return fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8)
     except OSError:
         return None
-
-
-def raw_mode_visible():
-    """Self-test for `truffle --check`: can TRuffle see from its side of a pty that the
-    program on the other side switched to raw mode?  The SSH column depends on it."""
-    master, slave = pty.openpty()
-    try:
-        before = _in_raw_mode(master)
-        tty.setraw(slave)
-        return not before and _in_raw_mode(master)
-    except termios.error:
-        return False
-    finally:
-        os.close(master)
-        os.close(slave)
 
 
 def _in_raw_mode(master):
