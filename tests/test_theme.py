@@ -7,17 +7,67 @@ file that is silently half-ignored, and a broken file taking the program down wi
 """
 
 import configparser
+import contextlib
 import itertools
 import os
 import tempfile
 import unittest
 
-from support import CLEAN_INSTALL                      # noqa: F401  (sets INSTALL_DIR)
+from support import CLEAN_INSTALL, ROOT                # noqa: F401  (sets INSTALL_DIR)
 
 from truffle import colour, theme
 from truffle.colour import DEFAULT
 
 REPO_THEMES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "themes")
+
+
+@contextlib.contextmanager
+def shipped_themes():
+    """The theme files that actually ship, named and loadable inside a test.
+
+    tests/support points INSTALL_DIR at an empty folder, on purpose - a test must not read
+    whatever a developer left in the install.  The side effect is that `theme_keys()` names
+    only the BUILT-IN theme, so a test written to walk "every theme" quietly walked one.
+    `theme_dir()` asks INSTALL_DIR afresh every call, so pointing it at the repository for
+    the length of a test is enough, and nothing else sees it."""
+    import truffle
+    was = truffle.INSTALL_DIR
+    truffle.INSTALL_DIR = ROOT
+    try:
+        yield theme.theme_keys()
+    finally:
+        truffle.INSTALL_DIR = was
+
+
+class TestTheThemeSymbols(unittest.TestCase):
+    """The three characters a theme may change, and what an ASCII terminal does with one
+    it cannot draw.  Orchid's prompt is a heart; on `--ascii` it has to become the plain
+    mark, not a row of question marks."""
+
+    def syms(self, charset, key="orchid"):
+        from truffle.ui.palette import Palette
+        with shipped_themes():
+            return Palette(charset, theme.load_theme(key)[0]).sym
+
+    def test_a_heart_is_drawn_where_the_terminal_can_draw_it(self):
+        self.assertEqual(self.syms("unicode")["prompt"], "\u2665")
+
+    def test_an_ascii_terminal_falls_back_to_the_plain_mark(self):
+        prompt = self.syms("ascii")["prompt"]
+        self.assertEqual(prompt, ">")
+        self.assertLess(ord(prompt), 128, "an ASCII screen has to stay ASCII")
+
+    def test_every_theme_symbol_is_one_column(self):
+        """Two characters where one is expected would push a whole column out of line."""
+        with shipped_themes() as keys:
+            self.assertIn("orchid", keys, "the shipped themes should be reachable here")
+            for key in keys:
+                look = theme.load_theme(key)[0].look
+                for role in theme.SYMBOLS:
+                    character = look.get(role, "")
+                    if character:
+                        self.assertEqual(len(character), 1,
+                                         "%s: %s is %r" % (key, role, character))
 
 
 class TestColour(unittest.TestCase):
@@ -296,8 +346,17 @@ class TestDerived(unittest.TestCase):
         """The highlight colours are all shown in ONE stream, so any two of them being
         equal is a defect by construction - no curated list of pairs needed, which is how
         moss shipped with `accent` = `ok` = 150 and painted an IP address and the word
-        "up" identically.  `text` is excluded: it is the terminal's own by default."""
-        for key in theme.theme_keys():
+        "up" identically.  `text` is excluded: it is the terminal's own by default.
+
+        Over the themes that SHIP: written against `theme_keys()` alone this walked only
+        the built-in one, because support.py empties the install folder - so the very
+        files it was written to guard were the ones it did not read."""
+        with shipped_themes() as keys:
+            self.assertGreater(len(keys), 1, "the shipped themes should be reachable here")
+            self.check_collisions(keys)
+
+    def check_collisions(self, keys):
+        for key in keys:
             hl = theme.load_theme(key)[0].highlight
             names = sorted(n for n in hl if n != "text")
             for a, b in itertools.combinations(names, 2):

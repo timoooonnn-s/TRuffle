@@ -40,20 +40,25 @@ on every screen, so you set green once.
 name = Orchid                 ; shown in Ctrl-G
 order = 2                     ; where it sits in the list
 about = violet and plum       ; the line under the name
-rule = ─                      ; the horizontal rule
-marker = ▌                      ; the selected-row marker
-prompt = ›                      ; the search prompt
+rule   = ─                    ; the horizontal rule
+marker = ▌                    ; the selected-row marker
+prompt = ♥                    ; the mark on the command row
 
 [colours]                     ; [colors] works too
-brand  = 141 - b              # <fg> [bg] [flags]; anything after a # is a comment
+brand  = 177 - b              # <fg> [bg] [flags]; anything after a # is a comment
 text   = -   -                # - is the terminal's own colour
-select = 231 55  b
+select = 231 91  b
 ```
 
 - Colours are **xterm-256 numbers**, 0–255, or `-` for the terminal's own colour.
 - Flags are `b` bold, `d` dim, `u` underline, `r` reverse.
 - `-` as a background is what makes a theme work on a light *and* a dark terminal: the
   cell keeps whatever background the user set in PuTTY.
+- The three symbols may be any single character. One outside ASCII - Orchid's `♥` - is
+  used only where the terminal can draw it: on an ASCII terminal (`charset = ascii`, or
+  `--ascii`) that role falls back to the plain set, so the heart becomes `>` rather than
+  a row of `?`. Pick the most widely drawn glyph you can: `♥` is in every PC and Unicode
+  terminal font, where `❤` is an emoji and comes out double-width or blank.
 
 Leave a role out and the built-in theme's is used, so a half-finished theme still runs.
 
