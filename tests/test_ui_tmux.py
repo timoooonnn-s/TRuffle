@@ -1086,6 +1086,24 @@ class UiSmokeTest(TmuxHarness):
         self.keys("Enter")
         self.wait_in_panes(self.wait_for_session(), "FAKE-SW:1>")
 
+    def test_escape_closes_the_settings_window(self):
+        """Reported by the user: Ctrl-G opens, ESC does not close it.
+
+        Every other settings test flips a toggle FIRST and then waits for the message it
+        prints - but `draw_window` paints the main screen behind the window as its
+        backdrop, message and all, so that text is on the screen whether the window closed
+        or not.  This presses nothing but ESC and looks for the window itself.
+        """
+        self.keys("C-g")
+        self.wait_for("Settings")
+        self.keys("Escape")
+        deadline = time.time() + 6
+        while time.time() < deadline:
+            if "Settings" not in self.screen():
+                return
+            time.sleep(0.1)
+        self.fail("ESC left the settings window open:\n%s" % self.screen())
+
     def test_the_session_log_can_be_switched_on_while_the_panes_run(self):
         """Logged in without a log, then Ctrl-G -> l: the show commands typed into the
         running panes from now on are on file - and the password never is."""

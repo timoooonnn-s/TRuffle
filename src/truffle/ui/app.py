@@ -26,7 +26,7 @@ from ..config import highlight_problem
 from ..state import UserState
 from ..theme import load_theme, save_theme, theme_keys
 from ..terminal import which
-from ..tmux import MAX_PANES, PaneSessions
+from ..tmux import MAX_PANES, PaneSessions, slow_escape
 from .actions import Actions
 from .dialogs import group_dialog, save_dialog, saved_picker, settings_window
 from .listview import ListView
@@ -84,6 +84,7 @@ class App(object):
         # Switched on, but the command it names is not installed.  Off, and said once:
         # doing nothing quietly is how a setting stays wrong for a year.
         highlight_error = highlight_problem(cfg) if cfg.live.highlight else None
+        escape_hint = slow_escape()
         if highlight_error:
             cfg.live.highlight = False
             self.message(highlight_error, error=True, seconds=15)
@@ -91,6 +92,10 @@ class App(object):
             self.message(theme_problem, error=True, seconds=15)
         elif self.store.error or prune_error:
             self.message(self.store.error or prune_error, error=True, seconds=15)
+        elif escape_hint:
+            # Said once, like the highlight_command that is not installed above: the key
+            # works, tmux is just sitting on it, and nothing on the screen could say so.
+            self.message(escape_hint, error=True, seconds=20)
         elif pruned and not self.list.load_error and not self.list.issues:
             self.message("Deleted %d old session log%s - %s"
                          % (pruned, "" if pruned == 1 else "s", keep_text(cfg)), seconds=10)

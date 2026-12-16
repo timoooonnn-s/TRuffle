@@ -181,6 +181,52 @@ class TestTheTextPagesFit(TempDir):
         self.assertIn("both claim 10.20.30.40 (lines 22, 109)", " ".join(page.split()))
 
 
+class TestEscapeInsideTmux(unittest.TestCase):
+    """tmux sits on the ESC key, and nothing on the screen could say so.
+
+    It cannot tell a pressed Escape from the first byte of an arrow key, so it waits
+    `escape-time` ms before passing it on.  tmux 3.3 and later default that to 10; older
+    ones - what a RHEL jump host has - to 500, which is half a second in which ESC appears
+    to do nothing anywhere in TRuffle.  Reported as "I can't exit the settings with
+    escape", and the code was right all along.
+
+    `tmux send-keys`, which the smoke tests drive TRuffle with, writes straight into the
+    pane and never goes through that wait, so no test in test_ui_tmux can see this.
+    """
+
+    def hint(self, shown, inside=True):
+        env, out = dict(os.environ), []
+        if inside:
+            env["TMUX"] = "/tmp/tmux-0/default,1,0"
+        else:
+            env.pop("TMUX", None)
+        real_env, real_output = os.environ, tmux.tmux_output
+        try:
+            os.environ = env
+            tmux.tmux_output = lambda *args: out.append(args) or shown
+            return tmux.slow_escape()
+        finally:
+            os.environ, tmux.tmux_output = real_env, real_output
+
+    def test_an_old_tmux_default_is_called_out_with_the_fix(self):
+        said = self.hint("500")
+        self.assertIn("500 ms", said)
+        self.assertIn("escape-time 10", said, "the message has to carry the way out")
+
+    def test_a_fast_tmux_says_nothing(self):
+        self.assertIsNone(self.hint("10"))
+        self.assertIsNone(self.hint("199"), "just under the threshold is still quiet")
+
+    def test_outside_tmux_it_says_nothing(self):
+        """Nothing is holding the key back, whatever some other tmux is set to."""
+        self.assertIsNone(self.hint("500", inside=False))
+
+    def test_a_tmux_too_old_to_answer_says_nothing(self):
+        self.assertIsNone(self.hint(None))
+        self.assertIsNone(self.hint(""))
+        self.assertIsNone(self.hint("not a number"))
+
+
 class TestLoginWindowText(unittest.TestCase):
     """The hints under the login fields.  They were cut off mid-word on every screen,
     however wide, and the password line said something else than the truth."""

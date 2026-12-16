@@ -97,6 +97,36 @@ def tmux_output(*args):
         return None
 
 
+ESCAPE_SLOW_MS = 200       # above this, ESC lags plainly in a full-screen program
+
+
+def escape_delay():
+    """How long tmux sits on an ESC before passing it on - `escape-time`, in ms - or None
+    when it cannot be read.  tmux cannot tell a pressed Escape from the first byte of an
+    arrow key, so it waits; TRuffle's windows see nothing at all until that wait is over."""
+    shown = tmux_output("show-options", "-sv", "escape-time")
+    try:
+        return int((shown or "").split()[-1])
+    except (ValueError, IndexError):
+        return None
+
+
+def slow_escape():
+    """What to tell someone whose ESC key feels dead inside their own tmux, or None.
+
+    `escape-time` belongs to the whole tmux server - one value for every session on it -
+    so TRuffle asks rather than sets it, the way it leaves a key binding of yours alone
+    (see prefix_binding).  tmux 3.3 and later default it to 10 ms; older ones, which is
+    what a RHEL jump host has, to 500 - half a second in which ESC does nothing."""
+    if not os.environ.get("TMUX"):
+        return None                    # not inside tmux: nothing is holding the key back
+    delay = escape_delay()
+    if delay is None or delay < ESCAPE_SLOW_MS:
+        return None
+    return ("ESC is held for %d ms by your tmux (escape-time), so it feels dead in "
+            "TRuffle's windows - 'tmux set -s escape-time 10' fixes it" % delay)
+
+
 def prefix_binding(key):
     """The words of the Ctrl-b <key> binding, or None when the key is free.  Key bindings
     belong to the whole tmux server, so one of your own is never replaced."""
