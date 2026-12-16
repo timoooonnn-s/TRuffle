@@ -6,6 +6,7 @@ import textwrap
 import time
 
 from .. import CREDIT, TITLE, VERSION
+from ..config import external_colouring, own_colouring
 from ..console import ConsoleLogin
 from ..credentials import minutes_text
 from ..inventory import data_age, days_ago
@@ -89,10 +90,15 @@ def help_sections(cfg, switches, picked=None, issues=()):
         ("item", "State / results", cfg.state_dir),
         ("item", "Logs", "%s  (^G f lists them)" % cfg.log_dir),
         ("item", "ssh", ssh_text(cfg)),
+        # Through the same two predicates the connection itself uses.  Spelled out here a
+        # third time, this line said "ssh output: ct ssh" whenever a highlight_command was
+        # configured - even with the colouring switched OFF in Ctrl-G, where the ssh that
+        # actually runs is a plain one.  The page that reports the setting said the
+        # opposite of what the setting did.
         ("item", "Theme / colour", "%s  %s  ssh output: %s" % (
             cfg.live.theme, SEP_HINT,
-            " ".join(cfg.highlight_command) if cfg.highlight_command
-            else "the theme's colours" if cfg.live.highlight else "not coloured")),
+            " ".join(cfg.highlight_command) if external_colouring(cfg)
+            else "the theme's colours" if own_colouring(cfg) else "not coloured")),
     ]
     # Which column became the name and which the address.  With an IPAM export whose headers
     # are nothing like Name and IP, this is the line that says whether TRuffle guessed right -

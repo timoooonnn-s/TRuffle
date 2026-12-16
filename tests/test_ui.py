@@ -109,6 +109,78 @@ class TestHelpPageSetup(TempDir):
         self.assertNotIn("written", text)
 
 
+    def test_the_colour_line_says_what_the_switch_actually_does(self):
+        """The Setup block reports the ssh colouring.  It used to name the
+        highlight_command whenever one was configured - including with the colouring
+        switched OFF in Ctrl-G, where a plain ssh is what actually runs."""
+        conf = self.write("c.conf", "[truffle]\nhighlight_command = \"ct ssh\"\n")
+        cfg = config.load_config(args(config=conf))
+
+        def reported():
+            for entry in pages.help_sections(cfg, 1):
+                if entry[0] == "item" and entry[1] == "Theme / colour":
+                    return entry[2].split("ssh output: ")[1]
+            self.fail("the Setup block no longer reports the colour")
+
+        cfg.live.highlight = True
+        self.assertEqual(reported(), "ct ssh")
+        cfg.live.highlight = False
+        self.assertEqual(reported(), "not coloured",
+                         "with the colouring off, a plain ssh runs - say so")
+        cfg.highlight_command = []
+        cfg.live.highlight = True
+        self.assertEqual(reported(), "the theme's colours")
+
+
+class TestTheTextPagesFit(TempDir):
+    """Nothing on a full-screen page may run off the right edge.
+
+    `show_text` wraps plain lines but passed segment lines - a label and its value, which
+    is what every help and details row is - straight through, and `put` clips at the
+    screen edge.  At 80 columns, the smallest TRuffle supports, 22 of the help page's own
+    lines were cut off mid-word, the worst losing 57 characters, and nothing said so.
+    """
+
+    def page(self, width, issues=()):
+        screen, _ = support.fake_screen(40, width)
+        csv = self.write("sw.csv", "Name;IP\nab-12-s34-w4;10.0.0.1\n")
+        conf = self.write("c.conf", "[truffle]\ndata = %s\n" % csv)
+        cfg = config.load_config(args(config=conf))
+        cfg.live.highlight = True
+        lines = pages.help_lines(screen.th, cfg, 42, picked={"name": "Name", "host": "IP"},
+                                 issues=issues)
+        return screen, screen._text_rows(lines, width - 5)
+
+    def test_no_help_line_runs_off_the_right_edge(self):
+        for width in (80, 92, 100, 132):
+            _, rows = self.page(width)
+            for row in rows:
+                self.assertLessEqual(
+                    sum(len(text) for text, _ in row), width - 5,
+                    "at %d columns this help row is wider than the page: %r"
+                    % (width, "".join(text for text, _ in row)))
+
+    def test_a_long_line_is_wrapped_under_its_label_not_cut(self):
+        """The sentence arrives whole, on as many rows as it needs, indented to where the
+        value starts - rather than stopping mid-word at the screen edge."""
+        _, rows = self.page(80)
+        page = "\n".join("".join(text for text, _ in row) for row in rows)
+        self.assertIn("sync on/off: typing goes to all panes", page)
+        self.assertIn("on", page.split("sync on/off")[1])
+        # the tail of the sentence survived, on its own row, indented past the label
+        tail = [row for row in rows
+                if "".join(t for t, _ in row).strip().startswith("by itself once all are")]
+        self.assertTrue(tail, "the rest of the Ctrl-b S line should be on a row of its own")
+        self.assertTrue("".join(t for t, _ in tail[0]).startswith("    "),
+                        "a wrapped value should line up under the value, not the label")
+
+    def test_a_device_list_warning_is_readable_in_full(self):
+        issue = "ab-12-s34-w4 and ab-12-s34-w5 both claim 10.20.30.40 (lines 22, 109)"
+        _, rows = self.page(80, issues=[issue])
+        page = " ".join(" ".join(t.strip() for t, _ in row) for row in rows)
+        self.assertIn("both claim 10.20.30.40 (lines 22, 109)", " ".join(page.split()))
+
+
 class TestLoginWindowText(unittest.TestCase):
     """The hints under the login fields.  They were cut off mid-word on every screen,
     however wide, and the password line said something else than the truth."""

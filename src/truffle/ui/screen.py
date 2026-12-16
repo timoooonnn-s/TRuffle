@@ -219,8 +219,34 @@ class Screen(object):
         th, rows = self.th, []
         for line in content:
             if isinstance(line, list):
-                rows.append(line)
+                rows += self._fold(line, width)
                 continue
             attr = th.text
             rows += [[(part, attr)] for part in wrap_lines([line], width)]
         return rows
+
+    def _fold(self, segments, width):
+        """A label-and-value line too wide for the screen, wrapped UNDER its own label.
+
+        Segment lines used to go out exactly as they came, and `put` clips at the screen
+        edge: on an 80-column terminal - the smallest TRuffle supports - 22 of the HELP
+        page's own lines were cut off mid-word, the worst of them losing 57 characters,
+        with no ellipsis and nothing else to say it had happened.  The help page is the
+        one place the tool explains itself, so this was the text that mattered most.
+
+        Word-wrapped, not hard-wrapped: these are sentences, unlike the `details` body.
+        """
+        if len(segments) < 2 or sum(len(text) for text, _ in segments) <= width:
+            return [segments]
+        label, label_attr = segments[0]
+        body_attr = segments[1][1]
+        body = "".join(text for text, _ in segments[1:])
+        if len(label) * 2 >= width:          # no room to hang the value beside the label
+            head, indent = [[(label, label_attr)]], 2
+        else:
+            head, indent = [], len(label)
+        chunks = textwrap.wrap(body, max(10, width - indent), break_on_hyphens=False) or [""]
+        if head:
+            return head + [[(" " * indent + chunk, body_attr)] for chunk in chunks]
+        return ([[(label, label_attr), (chunks[0], body_attr)]]
+                + [[(" " * indent + chunk, body_attr)] for chunk in chunks[1:]])
