@@ -1,15 +1,15 @@
 """The dialog windows: login, terminal-server line, your own devices, groups, settings.  Each one draws on a
 Screen, reads keys until it is done and returns what was chosen - no TRuffle state."""
 
-import os
 
 from ..config import valid_user
 from ..console import PORT_BASE, console_user, parse_console_lines
 from ..credentials import minutes_text
 from ..inventory import DEVICE_LOGINS, clean
 from ..state import CONSOLE_MODES, SERVER_MODES, valid_group_name
-from .draw import fit, put, short_path
-from .form import Entry, Err, Form, Gap, Note, Pick, Shown, WIDE_VALUE_X, wrapped
+from .draw import fit, put
+from .form import (Entry, Err, Form, Gap, LABEL_X, Note, Pick, Shown, WIDE_VALUE_X,
+                   row_text, settings_rows, wrapped)
 
 
 def edit_field(text, key, keep=None, limit=None):
@@ -262,62 +262,22 @@ def console_dialog(screen, servers, mode, user, local_user, others=0, server_mod
                 texts[field], error = edited, None
 
 
-def row_text(value, extra, room=None, more="\u2026"):
-    """One settings row's right-hand side: the value, and after it the extra - a path
-    shortened to `room` from its end, anything else as it is."""
-    if not extra:
-        return value
-    return "%s  %s" % (value, short_path(extra, room, more) if os.path.isabs(extra) else extra)
-
-
 def settings_window(screen, rows):
     """Draw the settings window once and return the key pressed.  rows are
-    (key, label, value, extra); a value of "on" is highlighted.  An `extra` that is an
-    absolute path is written with `~` for $HOME and, if the column is still too narrow,
-    kept from its END - the log directory is the one value in here that says nothing at
-    all when it is cut from the right."""
-    scr, th, sym = screen.scr, screen.th, screen.sym
-    # max(40, ...) here once won over the screen it had to fit in, and below 36 columns the
-    # window was drawn wider than the terminal with its right frame off the edge.
-    room = max(10, scr.getmaxyx()[1] - 6)
-    # The key column is as wide as the widest key, +1 so the label clears it.  It used to
-    # be a hard-coded 4, and the theme row's key IS four ("<> t"), so that row alone came
-    # out as "<> tTheme" - at every width, 80 and 100 included.
-    key_w = max(len(key) for key, _, _, _ in rows)
-    label_x = 3 + key_w + 1
-    # As wide as the longest row needs (paths with $HOME as ~), between 56 and 96 columns,
-    # and never wider than the screen.  8: the two gaps and the right margin.
-    texts = [row_text(value, extra) for _, _, value, extra in rows]
-    label_w = min(34, max(len(label) for _, label, _, _ in rows))
-    width = min(room, max(56, min(96, label_x + 8 + label_w + max(len(t) for t in texts))))
-    # A narrow screen pays from the labels.  Every column is then clamped to the window:
-    # a floor that wins over the room actually available is exactly how the frame came to
-    # be drawn through, so there is no floor here that the width cannot overrule.
-    label_x = min(label_x, max(3, width - 5))
-    # The value keeps thirteen columns: with only the frame reserved the labels ate the
-    # column the log path needs, and at thirteen `short_path` can still start its tail at
-    # a folder boundary ("…/logs" rather than "…logs"), which is the whole point of it.
-    label_w = max(0, min(label_w, width - label_x - 15))
-    value_x = min(label_x + label_w + 2, max(0, width - 3))
-    budget = max(0, width - value_x - 3)
-    note = wrapped("Not saved - put it in truffle.conf to keep it", width - 6)
-    if len(rows) + 7 + len(note) - 1 > scr.getmaxyx()[0]:
-        note = [fit(note[0], width - 6, sym["more"]).rstrip()]
-    y0, x0 = screen.draw_window("Settings", "for this TRuffle only", len(rows) + 7 + len(note) - 1, width)
-    for i, (key, label, value, extra) in enumerate(rows):
-        y = y0 + 2 + i
-        put(scr, y, x0 + 3, fit(key, max(0, width - 4), sym["more"]), th.win_key)
-        put(scr, y, x0 + label_x, fit(label, label_w, sym["more"]).rstrip(), th.win_label)
-        text = row_text(value, extra, max(0, budget - len(value) - 2), sym["more"])
-        put(scr, y, x0 + value_x, fit(text, budget, sym["more"]).rstrip(),
-            th.win_key if value == "on" else th.win_hint)
-    for i, line in enumerate(note):
-        # fit(): `wrapped` will not wrap below ten columns, so on a narrower window its
-        # lines come back wider than the window and ran past the right frame.
-        put(scr, y0 + len(rows) + 3 + i, x0 + 3,
-            fit(line, max(0, width - 6), sym["more"]).rstrip(), th.win_hint)
-    screen.draw_keys(y0 + len(rows) + 4 + len(note), x0 + 3, (("ESC", "close"),), right=x0 + width - 2)
-    scr.refresh()
+    (key, label, value, extra); a value of "on" is highlighted.
+
+    A Form like every other window: it says what its rows ARE, and the arithmetic - how
+    wide each column is, how tall the window is, what gives way on a screen too short for
+    it - belongs to Form.  This window used to do all of that itself, and its own version
+    of the shrink rule cut its note in a different place than every other window."""
+    body = settings_rows(rows)
+    # As wide as the longest row needs (paths with $HOME as ~), between 56 and 96 columns;
+    # Form clamps it to the screen.  8: the two gaps and the right margin.
+    longest = max(len(row_text(value, extra)) for _, _, value, extra in rows)
+    width = max(56, min(96, LABEL_X + body[0].key_w + 1 + 8 + body[0].label_w + longest))
+    form = Form(screen, "Settings", "for this TRuffle only", width)
+    form.draw(body + [Gap(), Note("Not saved - put it in truffle.conf to keep it")],
+              -1, (("ESC", "close"),))
     return screen.read_key(-1)
 
 
@@ -336,8 +296,8 @@ SAVED_MARKS = {"group": "@", "device": "*"}
 
 def saved_picker(screen, rows, at=0):
     """^E with no marks: what you saved - your groups (@) and your own devices (*), in
-    one window, because neither was findable without knowing it was there (user,
-    2026-12-08).  rows: [(kind, name, detail), ...], kind "group" or "device".  Returns
+    one window, because neither was findable without knowing it was there.  rows:
+    [(kind, name, detail), ...], kind "group" or "device".  Returns
     ("open" | "delete", kind, name), or None on ESC."""
     scr, th, sym = screen.scr, screen.th, screen.sym
     at = max(0, min(at, len(rows) - 1))

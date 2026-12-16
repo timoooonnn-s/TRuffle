@@ -17,9 +17,10 @@ The one shrink rule, in place of four: a window grows to fit its sentences; when
 screen is too short for that, sentences give up their lines from the BOTTOM up, each down
 to a single line marked as cut, and the fields and the keys are never given up."""
 
+import os
 import textwrap
 
-from .draw import fit, put
+from .draw import fit, put, short_path
 
 LABEL_X = 3                 # the label, from the window's left edge
 VALUE_X = 14                # the field or value
@@ -32,7 +33,7 @@ MIN_FIELD = 6               # columns a field keeps even on a window too narrow 
 # The two outer blanks are padding, and they are why this is 6 and not 4.  Without them a
 # window's first field sat directly against the title bar and its key row directly against
 # the bottom frame, which is what made every dialog feel cramped however much room the
-# screen had (user, 2026-12-15).  They cost two rows and are the first thing a short
+# screen had.  They cost two rows and are the first thing a short
 # screen gives up - `heights` drops them before it starts cutting sentences.
 CHROME = 6
 PAD = 2                     # of CHROME: the top blank and the bottom blank
@@ -161,6 +162,63 @@ class Shown(Row):
         for i, line in enumerate(lines):
             put(screen.scr, y + 1 + i, x0 + value_x + 1,
                 fit(line, room_for_line, screen.sym["more"]).rstrip(), screen.th.win_hint)
+
+
+def row_text(value, extra, room=None, more="\u2026"):
+    """A settings row's value and what it is set to: "on  /var/log/truffle".  An absolute
+    path is written with `~` for $HOME and, when `room` is too narrow for it, kept from its
+    END - the log directory says nothing at all when it is cut from the right."""
+    if not extra:
+        return value
+    return "%s  %s" % (value, short_path(extra, room, more) if os.path.isabs(extra) else extra)
+
+
+class Setting(Row):
+    """One line of the settings window: the key that changes it, what it changes, and what
+    it is set to.  A table rather than a form of fields - but its columns are worked out
+    here, with the rest of the layout, and not a second time in the window itself, where
+    they collected layout bugs of their own: a label longer than a narrow window ran over
+    the right frame, a four-column key ran into its label ("<> tTheme"), and the labels ate
+    the column the log path needs.
+
+    key_w / label_w are the widest key and label in the WINDOW: a row cannot see its
+    neighbours, and a table whose columns do not line up is not a table."""
+
+    def __init__(self, key, label, value, extra="", key_w=2, label_w=20):
+        self.key, self.label, self.value, self.extra = key, label, value, extra
+        self.key_w, self.label_w = key_w, label_w
+
+    def height(self, width):
+        return 1
+
+    def columns(self, width):
+        """(where the label starts, what it may use, where the value starts, its room).
+        A narrow window pays from the labels; the value keeps thirteen columns, at which
+        `short_path` can still start its tail at a folder boundary ("\u2026/logs" rather than
+        "\u2026logs").  Every column is clamped to the window: a floor that wins over the room
+        actually available is exactly how the frame came to be drawn through."""
+        label_x = min(LABEL_X + self.key_w + 1, max(LABEL_X, width - 5))
+        label_w = max(0, min(self.label_w, width - label_x - 15))
+        value_x = min(label_x + label_w + 2, max(0, width - 3))
+        return label_x, label_w, value_x, max(0, width - value_x - 3)
+
+    def draw(self, screen, y, x0, width, active, room):
+        scr, th, more = screen.scr, screen.th, screen.sym["more"]
+        label_x, label_w, value_x, budget = self.columns(width)
+        put(scr, y, x0 + LABEL_X, fit(self.key, max(0, width - 4), more), th.win_key)
+        put(scr, y, x0 + label_x, fit(self.label, label_w, more).rstrip(), th.win_label)
+        text = row_text(self.value, self.extra, max(0, budget - len(self.value) - 2), more)
+        put(scr, y, x0 + value_x, fit(text, budget, more).rstrip(),
+            th.win_key if self.value == "on" else th.win_hint)
+
+
+def settings_rows(rows):
+    """(key, label, value, extra) in, Setting rows out, with the key and label columns
+    sized for the widest of them."""
+    key_w = max(len(key) for key, _, _, _ in rows)
+    label_w = min(34, max(len(label) for _, label, _, _ in rows))
+    return [Setting(key, label, value, extra, key_w, label_w)
+            for key, label, value, extra in rows]
 
 
 class Entry(Shown):

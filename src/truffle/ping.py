@@ -1,5 +1,5 @@
 """ping: the selected device, or the marked ones at once, into the PING column.  There is
-no live ping window any more (review 2026-12-06: it popped up when nobody wanted it)."""
+no live ping window any more - it popped up when nobody wanted it."""
 
 import os
 import re

@@ -998,7 +998,7 @@ split it is your decision".  `VERSION` **2.0.0** (new layout, and the SSH column
 - Delivery is unchanged: the folder with `./truffle`, and `tools/make-bundle.py` still makes ONE text file
   of it.  No zipapp: the bundle already is the one-file transport, and a binary zip does not survive the
   mail/Windows path the bundle was built for (Milestone 1d).  R1 holds: standard library only.
-- The old `App` (about 1,350 lines) is now: `ui/switchlist.py` (the list as data: load, search, sort,
+- The old `App` (about 1,350 lines) is now: `ui/devicelist.py` (the list as data: load, search, sort,
   marks), `ui/app.py` (drawing and keys), `ui/actions.py` (what ssh does), `ui/screen.py` (frame,
   messages, windows, viewer), `ui/dialogs.py`, `ui/pages.py`.  Credentials (`credentials.py`), results
   (`results.Results`, one object instead of three parallel dicts) and tmux sessions (`tmux.PaneSessions`)
@@ -1149,6 +1149,11 @@ logging, terminal servers daily; favourites never). Council: Drafter, Operator, 
 - **"Device" instead of "switch"** in every text about the list: the title is **"TRuffle: Device
   Manager"**, "29/29 devices", "No device matches". Texts about the switch behind a terminal server keep
   "switch" - there it is one. Code names (`SwitchList`) stay.
+  *(2026-12-16: they did not. The feature review moved them after all - `ui/switchlist.py` is
+  `ui/devicelist.py` and `SwitchList` is `DeviceList`, because a reader who has been told the thing
+  is a device everywhere else has to translate at the file name. The handover's `switch_user` /
+  `switch_password` keys stay: they name the switch BEHIND a terminal server, where D59 says
+  "switch" is the right word.)*
 
 ### Parked
 - Sorting PING / SSH beyond `F12` (today 7 columns), and **device-group settings** (was per-device ssh
@@ -1462,7 +1467,8 @@ a terminal server than just switches, that's why we did a rename."
 - *Decided by the user in this round:* the pass covers **README and `truffle.conf.example`** (not
   TMUX-SECURITY.md), and in the code **docstrings and comments only** - no identifier moves, so
   `SwitchList`, `switchlist.py`, `switch_login()` and the handover's `switch_user` / `switch_password`
-  keys keep their names.  69 comments and docstrings were rewritten with `tokenize`, which only ever
+  keys keep their names.  *(The first three were renamed in the feature review of 2026-12-16 -
+  `DeviceList` in `ui/devicelist.py`, and `switch_login` became `held_login`; the ticket keys stay.)*  69 comments and docstrings were rewritten with `tokenize`, which only ever
   touches comment and docstring tokens, so no identifier could be hit by accident.  `data.example.csv`
   stays as it is.
 - Found while reading: the README's **`--check` sample output** still showed `switch name :` and

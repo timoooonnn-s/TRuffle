@@ -6,7 +6,7 @@ from ..results import STATUS_COLUMNS
 from ..search import Fields, default_order, filter_devices, matching_groups, single_group
 
 
-class SwitchList(object):
+class DeviceList(object):
 
     def __init__(self, cfg, store, results):
         self.cfg, self.store, self.results = cfg, store, results
@@ -154,7 +154,7 @@ class SwitchList(object):
     def default_cursor(self):
         """The row selected when the one that was is gone: a GROUP when you searched for
         groups, the first device otherwise.  So typing a word and Enter still ssh's a
-        switch, whatever groups that word also found (user, 2026-12-10)."""
+        switch, whatever groups that word also found."""
         if self.wants_groups():
             return 0
         return next((i for i, d in enumerate(self.view) if not d.is_group), 0)

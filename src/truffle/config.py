@@ -41,7 +41,7 @@ DEFAULTS = {
     "highlight": "yes",
     "highlight_command": "",    # empty: our own colouring.  e.g. "ct" for ChromaTerm
 }
-# Options the config review of 2026-12-06 took out.  They are constants now, each in the
+# Options the config review took out.  They are constants now, each in the
 # module that uses it (session.CONNECT_TIMEOUT, ping.PING_TIMEOUT, tmux.HISTORY_LIMIT,
 # console.PORT_BASE / LOGIN_WAIT), or gone with their feature.  An old truffle.conf that
 # still sets one keeps working: the value is ignored and the help page names the line.

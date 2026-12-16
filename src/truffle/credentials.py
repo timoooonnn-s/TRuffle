@@ -47,9 +47,8 @@ SLOTS = (("own", "RADIUS login"),
 # re-derived wherever it came up - the console dialog's ask list, the ask sequence of
 # `many`, four callables handed to the handover, the ticket, the user each pane is told to
 # ask for, and the line naming the panes TRuffle holds no password for.  Six answers to a
-# question with one right answer, and the field reports of 2026-12-08 and 2026-12-11 (a
-# pane asking for the wrong account, a pane left at a prompt unnamed) were two of them
-# disagreeing.  A device's login (DEVICE_LOGINS) picks the slot; "manual" picks none,
+# question with one right answer: a pane that asked for the wrong account and a pane left
+# at a prompt unnamed were two of them disagreeing.  A device's login (DEVICE_LOGINS) picks the slot; "manual" picks none,
 # which is what "you type the password at the device" means everywhere below.
 DEVICE_SLOTS = {"radius": "own", "local": "local", "manual": None}
 SERVER_SLOTS = {"radius": "own", "local": "server"}     # how a pane reaches a terminal server
@@ -126,7 +125,7 @@ class Credentials(object):
 
     def forget(self, slot=None):
         """Drop the login in `slot`, or every one of them.  Returns the names of what
-        went: one mistyped login used to cost you all three (user, 2026-12-08)."""
+        went: one mistyped login used to cost you all three."""
         gone = []
         for name, label in SLOTS:
             if (slot is None or slot == name) and getattr(self, name) is not None:

@@ -390,7 +390,7 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
     except BaseException:
         tmux_try("kill-session", "-t", "=" + session)       # never leave half a session behind
         raise
-    # Synchronized panes (review 2026-12-06: "the first thing I always do").  Off until
+    # Synchronized panes ("the first thing I always do").  Off until
     # every pane is logged in: typing while a pane still waits at its password prompt
     # would go in AS the password - into nine panes at once, nine refused logins on one
     # RADIUS account.  Each pane says when it is in (pane_logged_in); the last one turns
@@ -402,7 +402,7 @@ def open_panes(cfg, targets, handover, mode=None, server_mode="radius", users=No
     sync_key, mouse_key = bind_sync_key(), bind_mouse_key()
     options = [("set-window-option", "-t", session, "synchronize-panes", "off"),
                # The mouse: the wheel scrolls a pane's history, which is what you reach for
-               # first in a pane that has scrolled away (user, 2026-12-15).  A SESSION
+               # first in a pane that has scrolled away.  A SESSION
                # option, unlike set-clipboard - our sessions get it and your own tmux keeps
                # whatever it had.  tmux then owns the mouse, so selecting text needs SHIFT:
                # Ctrl-b m drops it for a moment.

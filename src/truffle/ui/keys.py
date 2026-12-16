@@ -2,7 +2,7 @@
 End and Del of PuTTY, the Linux console and Tabby all work.
 
 No F-keys: nothing on any screen reads one.  They were the column sort, which the feature
-review cut (see SwitchList.apply), and mapping them only kept 30 lines of table alive."""
+review cut (see DeviceList.apply), and mapping them only kept 30 lines of table alive."""
 
 import curses
 import re
@@ -10,7 +10,7 @@ import re
 from ..inventory import CONTROL_CHARS
 
 # The group / "profiles" key.  NOT Ctrl-P: Tabby binds its own profile-selector there,
-# so the key never reaches TRuffle at all (user, 2026-12-16).  Ctrl-E is free of every
+# so the key never reaches TRuffle at all.  Ctrl-E is free of every
 # other claim on a control key - curses.wrapper puts the terminal in CBREAK, where the
 # tty still eats Ctrl-O (VDISCARD) and Ctrl-V (VLNEXT) and Ctrl-S/Ctrl-Q are flow
 # control, while Ctrl-B is tmux's own prefix and Ctrl-C/Z are signals.

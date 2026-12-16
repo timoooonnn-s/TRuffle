@@ -19,7 +19,7 @@ of 51 entries written out twice, once for 256 colours and once for 8, which is t
 there was only ever one theme.
 
 A theme is thirteen roles and nothing else.  There was an [overrides] section for naming a
-derived colour by hand; it is gone (feature review 2026-12-16).  Nobody used one, and a theme
+derived colour by hand; it is gone.  Nobody used one, and a theme
 that needs it is evidence the derivation is wrong for everyone - which is worth fixing once
 here rather than working around in every theme file.
 
@@ -217,7 +217,7 @@ def derive(roles):
     # BOLD on the things you are actually looking for.  Only up/down/vlan used to carry it:
     # `iface` had the brand's bold stripped off and `ip`, the most frequent thing in any
     # ssh output there is, never had any - so the colouring was there but easy to miss
-    # (user, 2026-12-16: "a bit more intense, so that this is more obvious").  Bold is the
+    # ("a bit more intense, so that this is more obvious").  Bold is the
     # right lever rather than louder colours: `eight()` passes flags straight through, so
     # it brightens PuTTY's 8-colour fallback too, where a bolder COLOUR has nowhere to go.
     # `mac` stays quiet on purpose - a MAC address is what you read past, and making every

@@ -178,7 +178,7 @@ class Handover(object):
             return self._refuse("pid %s is not the pane for %s" % (pid, host), "ERR wrong process")
         # The login first, the ticket second: spending it on "no login" left the pane to ask
         # for the password with nothing handed over, and `unfetched_hosts` then counted that
-        # pane as served - so the user was never told which one it was (user, 2026-12-11).
+        # pane as served - so the user was never told which one it was.
         if slot is None:
             user, password = manual_user, None        # manual: you type the password in the pane
         else:

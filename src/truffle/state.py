@@ -208,7 +208,7 @@ class UserState(object):
             self._write("saved", [r.rstrip("\n") for r in self._read("saved")
                                   if r.rstrip("\n").split("\t")[1:2] != [name]])
 
-    # -- groups (review 2026-12-06): a name for a set of devices, in pane order --
+    # -- groups: a name for a set of devices, in pane order --
 
     def _group_rows(self):
         """The group rows: from `groups`, or - until that file exists - from the `layouts`

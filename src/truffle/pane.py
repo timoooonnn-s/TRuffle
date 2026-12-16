@@ -28,9 +28,9 @@ def fetch_login(socket_path, ticket, wait=BIND_WAIT):
     "switch_password" (empty = you type it).  Raises OSError / ValueError / KeyError.
 
     tmux starts this pane before TRuffle has reported its process to the handover, so the
-    first ask can land on a ticket that is not bound yet (user, 2026-12-08: "the first one
-    didn't get the password").  That answer is retried, and so is a socket that will not
-    talk to us yet - every other answer is final."""
+    first ask can land on a ticket that is not bound yet ("the first one didn't get the
+    password").  That answer is retried, and so is a socket that will not talk to us yet -
+    every other answer is final."""
     deadline = time.monotonic() + wait
     while True:
         try:
@@ -103,7 +103,7 @@ def pane_main(cfg, socket_path, ticket, host, name, console=None, login_kind="ra
     # a pane exiting right after can cut short, so it is said once more here.  A pane that
     # failed stays SILENT while it sits at "press any key": counting it as in turned
     # synchronized panes on over it, and the password typed by hand for the switch that
-    # refused it then went into the live device as well (user, 2026-12-10, twice).  It says
+    # refused it then went into the live device as well, twice.  It says
     # so on its way out instead - see the end of this function.
     if result.started:
         pane_logged_in(pane)

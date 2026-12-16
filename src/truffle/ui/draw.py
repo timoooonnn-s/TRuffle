@@ -38,7 +38,7 @@ def short_path(path, width=None, more="\u2026"):
     """A path for a narrow column: $HOME written as `~`, and when it still does not fit,
     the END of it kept.  The last folders say what a path is ("\u2026/state/truffle/logs");
     the first ones never do, and cutting a path from the right leaves nothing to go on
-    (user, 2026-11-18: the settings window showed "on  /var/folders/4n/7ktpb9t\u2026").
+    (the settings window showed "on  /var/folders/4n/7ktpb9t\u2026").
     width=None only writes $HOME as `~`."""
     home = os.path.expanduser("~")
     if home and home != os.sep:
@@ -73,7 +73,7 @@ def fit_hints(hints, room, gap, marker=0):
     kept free for the sign that some are missing - charged only when some are.
 
     Dropping from the END is what the footer used to do, and it silently swallowed `^C
-    quit` the moment the group key was added (user, 2026-12-08)."""
+    quit` the moment the group key was added."""
     hints = list(hints)
 
     def width(some):

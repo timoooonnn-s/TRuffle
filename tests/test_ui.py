@@ -15,7 +15,7 @@ from support import ROOT, SRC, FakeWin, TempDir, args
 from truffle import config, credentials, inventory, results, state, tmux
 from truffle.results import Results
 from truffle import theme as apptheme
-from truffle.ui import actions, dialogs, draw, keys, pages, palette, switchlist
+from truffle.ui import actions, devicelist, dialogs, draw, form, keys, pages, palette
 
 
 START, END = "\x1b[200~", "\x1b[201~"
@@ -534,10 +534,10 @@ class TestDrawingHelpers(unittest.TestCase):
             self.assertLessEqual(at + room, width - 1, width)
 
     def test_a_settings_row_shortens_a_path_but_not_a_hint(self):
-        self.assertEqual(dialogs.row_text("0", "f: paths", 8), "0  f: paths")
-        self.assertEqual(dialogs.row_text("on", "/srv/a/very/long/way/down/to/logs", 12),
+        self.assertEqual(form.row_text("0", "f: paths", 8), "0  f: paths")
+        self.assertEqual(form.row_text("on", "/srv/a/very/long/way/down/to/logs", 12),
                          "on  \u2026/to/logs")
-        self.assertEqual(dialogs.row_text("off", ""), "off")
+        self.assertEqual(form.row_text("off", ""), "off")
 
 
 class TestStatusAge(unittest.TestCase):
@@ -741,14 +741,14 @@ class TestTheWholeMainScreen(TempDir):
             self.assertNotIn("sw-00", scr.text())
 
 
-class TestSwitchList(TempDir):
+class TestDeviceList(TempDir):
     """The main list as data: marks, the is:marked search."""
 
     def make(self):
         csv = self.write("sw.csv", "Name;IP\nab-1;10.0.0.1\nab-2;10.0.0.2\ncd-1;10.0.0.3\n")
         conf = self.write("c.conf", "[truffle]\ndata = %s\ncolumns = Name, IP\n" % csv)
         cfg = config.load_config(args(config=conf))
-        lst = switchlist.SwitchList(cfg, state.UserState(os.path.join(self.tmp, "st")), Results())
+        lst = devicelist.DeviceList(cfg, state.UserState(os.path.join(self.tmp, "st")), Results())
         self.assertEqual(lst.load(), [])
         return lst
 
@@ -758,7 +758,7 @@ class TestSwitchList(TempDir):
         longer there, right next to "device list not found"."""
         csv = self.write("sw.csv", "Name;IP\nsw1;10.0.0.1\nsw2;10.0.0.1\n")   # duplicate IP
         conf = self.write("c.conf", "[truffle]\ndata = %s\n" % csv)
-        lst = switchlist.SwitchList(config.load_config(args(config=conf)),
+        lst = devicelist.DeviceList(config.load_config(args(config=conf)),
                                     state.UserState(os.path.join(self.tmp, "st")), Results())
         lst.load()
         self.assertTrue(lst.issues, "the duplicate IP should have been reported")
@@ -791,7 +791,7 @@ class TestSwitchList(TempDir):
 
 class TestLayoutsInTheList(TempDir):
     def test_a_group_names_its_devices_and_what_is_gone(self):
-        lst = TestSwitchList.make(self)
+        lst = TestDeviceList.make(self)
         lst.set_query("cd")
         lst.toggle_mark(lst.selected())
         lst.set_query("ab-1")
@@ -816,7 +816,7 @@ class TestLayoutsInTheList(TempDir):
         csv = self.write("g.csv", "Name;IP\nab-1;10.0.0.1\nlab-sw-1;10.0.0.2\ncd-1;10.0.0.3\n")
         conf = self.write("g.conf", "[truffle]\ndata = %s\ncolumns = Name, IP\n" % csv)
         cfg = config.load_config(args(config=conf))
-        lst = switchlist.SwitchList(cfg, state.UserState(os.path.join(self.tmp, "st")), Results())
+        lst = devicelist.DeviceList(cfg, state.UserState(os.path.join(self.tmp, "st")), Results())
         self.assertEqual(lst.load(), [])
         lst.store.save_group("labor", ["cd-1", "ab-1"])
         lst.store.save_group("labor-core", ["cd-1", "lab-sw-1"])
@@ -875,7 +875,7 @@ class TestTypedAndSavedDevices(TempDir):
     """D55: an address typed in the search, and your own saved devices."""
 
     def make(self):
-        return TestSwitchList.make(self)
+        return TestDeviceList.make(self)
 
     def test_an_unknown_address_is_the_first_row(self):
         lst = self.make()
@@ -886,7 +886,7 @@ class TestTypedAndSavedDevices(TempDir):
     def test_it_comes_before_the_devices_it_is_part_of(self):
         csv = self.write("sw.csv", "Name;IP\nab-1;10.0.0.10\n")
         conf = self.write("c.conf", "[truffle]\ndata = %s\ncolumns = Name, IP\n" % csv)
-        lst = switchlist.SwitchList(config.load_config(args(config=conf)),
+        lst = devicelist.DeviceList(config.load_config(args(config=conf)),
                                     state.UserState(os.path.join(self.tmp, "st")), Results())
         lst.load()
         lst.set_query("10.0.0.1")
@@ -952,7 +952,7 @@ class TestTypedAndSavedDevices(TempDir):
         conf = self.write("c.conf", "[truffle]\ndata = %s/nope.csv\n" % self.tmp)
         st = state.UserState(os.path.join(self.tmp, "st"))
         st.save_device("10.0.0.9", "lab-box")
-        lst = switchlist.SwitchList(config.load_config(args(config=conf)), st, Results())
+        lst = devicelist.DeviceList(config.load_config(args(config=conf)), st, Results())
         lst.load()
         self.assertIsNotNone(lst.load_error)
         self.assertEqual([d.name for d in lst.view], ["lab-box"])

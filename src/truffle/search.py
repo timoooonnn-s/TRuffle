@@ -24,7 +24,7 @@ STATE_FIELDS = ("is", "ping", "ssh")
 
 def anchored_positions(pattern, segments):
     """The positions where pattern covers the text, or None.  Every chunk must START a
-    segment, each a later one than the chunk before (review 2026-12-06: the names follow
+    segment, each a later one than the chunk before (the names follow
     xx-00-s00-??, so a piece buried inside a segment is never what was meant): bc01 finds
     ber-core-01, ab12s34 finds ab-12-s34-w4, b12 and 34 do not."""
     failed = set()
@@ -307,7 +307,7 @@ def filter_devices(devices, query, fields=None, status=None, recent=None, found=
 def matching_groups(query, groups):
     """The groups a search NAMES, in saved order - the rows App puts above the devices.
     A bare "@" names every one of them; any other single word names the groups whose name
-    contains it, so "lab" finds the group "labor" (user, 2026-12-10: neither was findable
+    contains it, so "lab" finds the group "labor" (neither was findable
     without typing the name in full).
 
     One word only: a longer search is a device filter, and group rows in it are noise."""

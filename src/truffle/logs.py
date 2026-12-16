@@ -118,7 +118,7 @@ def rotate_debug_log(path, limit=DEBUG_LOG_MAX):
 
 
 def prune_logs(cfg, now=None):
-    """Keep the log folder from flooding the disk, at every start (D50, review 2026-12-06):
+    """Keep the log folder from flooding the disk, at every start (D50):
 
     1. session logs nobody has written to for log_keep_days go (0 = no age limit);
     2. then, while the rest is over log_max_mb in all, the oldest go (0 = no size limit) -

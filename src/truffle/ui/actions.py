@@ -23,7 +23,7 @@ QUICK_WAIT = 5.0            # panes normally take their login well inside this
 def panes_that_ask(targets, creds, server_mode="radius"):
     """The devices TRuffle holds no password for.  Those panes ask you at the device, and
     their ticket is served all the same - so the handover never learns of them, and one
-    pane of nine left at a prompt went unnamed (user, 2026-12-11, "lost one again").
+    pane of nine left at a prompt went unnamed - "lost one again".
 
     Known before tmux opens, from the login slot each pane is handed (a manual device has
     none, which is what asking means).  By device name, so a terminal server's lines read
@@ -39,7 +39,7 @@ def panes_that_ask(targets, creds, server_mode="radius"):
 class Actions(object):
 
     def __init__(self, cfg, screen, lst, store, results, creds, panes):
-        self.cfg, self.screen, self.lst = cfg, screen, lst
+        self.cfg, self.screen, self.list = cfg, screen, lst
         self.store, self.results, self.creds, self.panes = store, results, creds, panes
         self.authfail_seen = 0.0       # the last pane login failure already acted on
         self.local_servers = set()     # terminal servers our panes reached with their local account
@@ -238,7 +238,7 @@ class Actions(object):
             pause_on_failure(notes, label, result, "return to TRuffle")
         finally:
             self.screen.resume()
-        self.lst.status_changed(dev, force=True)        # is:recent, ssh: searches, status sorts
+        self.list.status_changed(dev, force=True)        # is:recent, ssh: searches, status sorts
         return result
 
     def _report(self, dev, label, result, mode=None):
@@ -298,7 +298,7 @@ class Actions(object):
             self.message("cannot open the login handover for the panes: %s" % e, error=True, seconds=15)
             return set()
         # The user each pane logs in as.  A pane that cannot fetch its ticket asks for the
-        # password itself, and has to ask for the right account (user, 2026-12-08).
+        # password itself, and has to ask for the right account.
         users = dict((slot, self.creds.login(slot).user) for slot in slots)
         try:
             session, panes = open_panes(self.cfg, targets, handover, mode, server_mode, users,
@@ -349,7 +349,7 @@ class Actions(object):
         # The device name, so a terminal server's lines read as the one server.  The two
         # are kept apart because they mean different things: the first is TRuffle holding
         # no password for that pane, the second is a pane that should have been logged in
-        # and was not - the one worth telling us about (user, 2026-12-11).
+        # and was not - the one worth telling us about.
         names = dict((t.dev.host, t.dev.name) for t in targets)
         asks = panes_that_ask(targets, self.creds, server_mode)
         # What TRuffle knew in advance stays in the first list even though its ticket went
@@ -459,7 +459,7 @@ class Actions(object):
         self.results.merge_newer(self.store.load_results())
         self.store.load()                   # the recent list too
         self.check_pane_auth_failure()
-        self.lst.status_changed(force=True)
+        self.list.status_changed(force=True)
 
     def check_pane_auth_failure(self):
         """A tmux pane could not log in: drop the login it used instead of spending it on

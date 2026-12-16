@@ -73,7 +73,7 @@ class ListView(object):
             right = "%d marked %s %s" % (len(lst.marked), sym["sep"], right)
         if self.panes.mine:
             right = "%d tmux %s %s" % (len(self.panes.mine), sym["sep"], right)
-        # ^E always shows: what nobody can find does not get used (user, 2026-12-08)
+        # ^E always shows: what nobody can find does not get used
         hints = [("Enter", "run"), (sym["lr"], "command"), ("Tab", "mark"),
                  ("^E", "save group" if len(lst.marked) >= 2 else "yours"), ("^A", "all"),
                  ("^G", "settings"), ("^C", "quit")]
@@ -181,7 +181,7 @@ class ListView(object):
         75, so the two of them held 22 of it to show nothing, and every ab-??-s??-??
         name came out as "ab-01-s\u2026": the same eight characters on every row, with the
         switch number and the unit - the only parts that tell two of them apart - inside
-        the ellipsis (user, 2026-12-16).  Dropped, they hand back 26 columns with the
+        the ellipsis.  Dropped, they hand back 26 columns with the
         gaps, and the names fit whole.
 
         A batch ping writes "wait" for every host before it tries any of them, so the
@@ -214,7 +214,7 @@ class ListView(object):
         marks = self.list.found.get(d, (0, {}))[1]
         if d.is_group:
             # its devices, in the columns a group has nothing to put in - the whole point of
-            # the row is telling two groups of overlapping switches apart (user, 2026-12-10)
+            # the row is telling two groups of overlapping switches apart
             hint = ", ".join(self.list.groups.get(d.name, ()))
         else:
             hint = d.origin == "typed" and ("manual login as %s %s ^N saves it" % (d.user, sym["sep"])

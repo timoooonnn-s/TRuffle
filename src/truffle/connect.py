@@ -120,7 +120,7 @@ def ssh_flow(cfg, name, host, user, password, notes, record, back="return to TRu
             # dead venv, a bad shebang.  Nothing reached the device, so the plain ssh
             # TRuffle uses by default is a safe second try, and for `ct` it costs only the
             # colours (D61).  Never for a connection that failed: see wrapper_could_not_run.
-            # No question any more (config review 2026-12-06): one pane per device meant
+            # No question any more: one pane per device meant
             # answering it nine times.
             notes.say("%s could not be run - connecting with plain ssh instead" % wrapper)
             command = PLAIN_SSH
