@@ -878,7 +878,10 @@ git status                          # if it's a git checkout: review, commit, pu
   (they're listed in `.truffle-files`).
 - **Never touched:** `.git`, `data.csv`, `truffle.conf` and your own files.
 - **No accidental downgrade:** if the folder already holds a newer TRuffle, the bundle says so and asks before
-  installing the older one.
+  installing the older one. With nothing to ask on — a pipe, `cron`, `ssh server python3 …` without a terminal —
+  it refuses and exits non-zero, so whatever ran it can tell that nothing happened.
+- **The target is a folder:** `python3 truffle-bundle-<version>.py truffle` inside a TRuffle folder names the
+  launcher *script*, and the bundle says so instead of failing part-way through.
 - **Not committed by accident:** the bundle file and `.truffle-files` are in `.gitignore`.
 
 ## Session logging

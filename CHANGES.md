@@ -177,6 +177,15 @@ dropped in between used to be handed to the panes still starting.
 **No more frozen screen** while the panes take their logins: it redraws every second and
 says how many are left. It was one blocking call that could last the ticket lifetime.
 
+**The bundle refuses properly.** The installer asks before putting an older version over
+a newer one; with no terminal to ask on - a pipe, `cron`, `ssh server python3 ...` - that
+question used to raise `EOFError`, so a refusal that was exactly right read as a broken
+bundle. It now says so and exits non-zero, and `--list`, a refusal you chose and a
+successful install have exit codes you can act on. A target that exists as a FILE (typing
+`truffle` inside a TRuffle folder names the launcher script) is named as one instead of
+failing at the first file written. `tools/make-bundle.py` has tests now - it is how
+TRuffle reaches the jump host and it was the last part of it with none.
+
 **Names and seams.** `ui/switchlist.py` is `ui/devicelist.py` and `SwitchList` is
 `DeviceList` - D59 renamed everything a reader sees and left the identifiers, which meant
 translating at the file name. `^N` and `^E` (your own devices and groups, 130 lines of

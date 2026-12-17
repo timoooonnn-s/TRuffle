@@ -3,6 +3,7 @@
 
     python3 tools/make-bundle.py            ->  dist/truffle-bundle-<version>.py
     python3 tools/make-bundle.py --force    ->  rebuild even if that version exists already
+    python3 tools/make-bundle.py --out DIR  ->  build there instead of dist/ (the tests do)
 
 The file name carries VERSION from src/truffle/__init__.py, so bump it before building a bundle
 whose contents changed - otherwise two different bundles would share one file name.
@@ -113,13 +114,30 @@ def main(argv):
             target = os.getcwd()            # run inside an existing copy: update it in place
         else:
             target = os.path.abspath("truffle")
+        if os.path.exists(target) and not os.path.isdir(target):
+            # `python3 %(name)s truffle` inside a TRuffle folder names the launcher SCRIPT,
+            # which is an easy thing to type on a server.  os.makedirs used to die on it
+            # with FileExistsError once the first file was already being written.
+            print("ERROR: %%s is a file, not a folder - give the folder to install into." %% target,
+                  file=sys.stderr)
+            return 1
         here = installed_version(target)
         print("TRuffle %%s -> %%s%%s\n" %% (VERSION, target, "   (replacing %%s)" %% here if here else ""))
         if here and as_numbers(here) > as_numbers(VERSION):
             print("  WARNING: %%s is already installed there - this bundle is OLDER (%%s)." %% (here, VERSION))
-            if input("  Install the older version anyway? [y/N] ").strip().lower() != "y":
+            try:
+                answer = input("  Install the older version anyway? [y/N] ").strip().lower()
+            except EOFError:
+                # Nothing to ask on: a pipe, cron, `ssh server python3 ...` without a tty.
+                # It used to raise here, so a refusal that was right read as a broken
+                # bundle.  Still a refusal, but a non-zero exit - whatever ran this has to
+                # be able to tell that the update did not happen.
+                print("\n  No terminal to ask on - NOTHING CHANGED.  Run it on a terminal, or"
+                      " install the newer bundle.", file=sys.stderr)
+                return 1
+            if answer != "y":
                 print("  Nothing changed.")
-                return
+                return 0
         try:
             with open(os.path.join(target, MANIFEST), encoding="utf-8") as f:
                 previous = set(line.strip() for line in f if safe(line.strip()))
@@ -170,7 +188,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    sys.exit(main(sys.argv))
 '''
 
 
@@ -215,6 +233,10 @@ def existing_sha(path):
 
 def main():
     force = "--force" in sys.argv
+    # --out keeps the tests out of dist/: building over a bundle that has already been SENT
+    # is exactly what the "DIFFERENT contents" check below is there to stop, and a test run
+    # must not be the thing that does it.
+    out_dir = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
     files = project_files()
     # The same files must give the same bundle, byte for byte: the checksum below is what
     # tells a rebuild from a changed one ("already up to date" vs. "DIFFERENT contents"),
@@ -247,21 +269,23 @@ def main():
         "sha256": digest,
         "payload": "\n".join(payload[i:i + 76] for i in range(0, len(payload), 76)),
     }
-    os.makedirs(os.path.join(ROOT, "dist"), exist_ok=True)
-    out = os.path.join(ROOT, "dist", name)
+    folder = out_dir or os.path.join(ROOT, "dist")
+    os.makedirs(folder, exist_ok=True)
+    out = os.path.join(folder, name)
+    shown = os.path.relpath(out, ROOT) if out.startswith(ROOT + os.sep) else out
     old = existing_sha(out)
     if old == digest:
-        print("%s is already up to date (same contents)." % os.path.relpath(out, ROOT))
+        print("%s is already up to date (same contents)." % shown)
         return 0
     if old and not force:
-        print("ERROR: dist/%s exists already and has DIFFERENT contents.\n"
+        print("ERROR: %s exists already and has DIFFERENT contents.\n"
               "       Two bundles must never share a file name - someone would install the wrong one.\n"
               "       Bump VERSION in %s (now %s), then build again.  --force overrides."
-              % (name, VERSION_FILE, ver), file=sys.stderr)
+              % (shown, VERSION_FILE, ver), file=sys.stderr)
         return 1
     with open(out, "w", encoding="ascii", newline="\n") as f:
         f.write(text)
-    print("%d files -> %s (%d KB)" % (len(files), os.path.relpath(out, ROOT), (len(text) + 1023) // 1024))
+    print("%d files -> %s (%d KB)" % (len(files), shown, (len(text) + 1023) // 1024))
     print("SHA-256 of the contents: %s" % digest)
     return 0
 
