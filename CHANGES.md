@@ -3,6 +3,71 @@
 What changed, and why. Newest first. The reasoning behind the bigger calls lives in
 `council/DECISIONS.md`; this file is the short version.
 
+## 3.0.0 — the feature review
+
+A second pass over the merged release, from the question "what would you take out if the
+only thing that mattered was the next person reading this?".
+
+**Out:**
+
+- `'word` in the search (exact text, no splitting). It and the fuzzy default patched each
+  other from opposite sides, `*` covers what it was for, and nobody used it.
+- A theme's `[overrides]` section. A theme is its thirteen roles; a derivation that is
+  wrong for one theme is wrong for everyone and gets fixed in `derive()`. A file that
+  still has the section is told it is ignored.
+- `--pane-server-login`, a command-line flag that carried one fact to a pane - which
+  account got it into the terminal server - through argparse, `pane_command` and
+  `pane_main`, so the pane could print one sentence. The ticket already knows.
+- Dead code: `raw_mode_visible` (the pty self-test of the cut `--check`), `Credentials.held`,
+  three unused imports.
+- `council/PLAN.md`. It had rotted twice, most recently listing field tests for features
+  this release removed. What was genuinely open in it is in `council/KNOWLEDGE.md`.
+- The options the config review retired were still fields of `Config`, where they went on
+  looking like configuration. They are constants now, each in the module that uses it.
+  `console_login` was a template engine with one template.
+
+**Faster:** opening nine panes ran 51 tmux clients; it runs 10. Every pane is created in
+one command sequence, and the pane titles, the session options and the theme are one batch
+each. A tmux sequence stops at its first failure, so a failed batch is retried one command
+at a time - an old tmux that does not know an option still gets the others.
+
+**One place decides which login a pane uses.** It used to be worked out in six: two ask
+sequences, four callables handed to the handover, the handover's own routing, the ticket,
+the user each pane is told to ask for, and the message naming the panes TRuffle holds no
+password for. The field bugs this release fixed were two of those disagreeing.
+`credentials.pane_slot` answers it now and the rest ask. The handover takes one callable,
+and reads the login when a pane fetches it rather than when the ticket is issued - a login
+dropped in between used to be handed to the panes still starting.
+
+**No more frozen screen** while the panes take their logins: it redraws every second and
+says how many are left. It was one blocking call that could last the ticket lifetime.
+
+**The bundle refuses properly.** The installer asks before putting an older version over
+a newer one; with no terminal to ask on - a pipe, `cron`, `ssh server python3 ...` - that
+question used to raise `EOFError`, so a refusal that was exactly right read as a broken
+bundle. It now says so and exits non-zero, and `--list`, a refusal you chose and a
+successful install have exit codes you can act on. A target that exists as a FILE (typing
+`truffle` inside a TRuffle folder names the launcher script) is named as one instead of
+failing at the first file written. `tools/make-bundle.py` has tests now - it is how
+TRuffle reaches the jump host and it was the last part of it with none.
+
+**Names and seams.** `ui/switchlist.py` is `ui/devicelist.py` and `SwitchList` is
+`DeviceList` - D59 renamed everything a reader sees and left the identifiers, which meant
+translating at the file name. `^N` and `^E` (your own devices and groups, 130 lines of
+dialog flow) left `app.py` for `ui/own.py`. The settings window is a `Form` like every
+other window instead of doing its own column and height arithmetic.
+
+**Why 3.0.0 and not 2.8.1.** A 2.8.0 bundle was built on 2026-12-16, before this pass,
+and left the repository. Two different bundles must never share a file name (D22) -
+whoever installs one cannot tell which they got - so a tree that is no longer that 2.8.0
+needs a number of its own. A major one, because this release TAKES THINGS OUT: a search
+prefix, a theme section, a pane flag, and a `truffle.conf` that still sets the retired
+options is told so rather than obeyed.
+
+Upgrading a 2.8.0 install with the 3.0.0 bundle was tried end to end: no downgrade
+warning, `src/truffle/ui/switchlist.py` removed and `devicelist.py` / `own.py` in its
+place, `data.csv` and `truffle.conf` untouched.
+
 ## 2.8.0 — the swish merge
 
 swish was an alternative version of TRuffle with features added and removed. This release
@@ -137,60 +202,6 @@ is byte-for-byte what it was.
 Worth knowing: **what ssh shows is the simplest part of all of it.** Those eight colours
 come straight off the roles with no arithmetic anywhere — there was nothing there to trim,
 and nothing there at risk.
-
-### The feature review
-
-A second pass over the merged release, from the question "what would you take out if the
-only thing that mattered was the next person reading this?".
-
-**Out:**
-
-- `'word` in the search (exact text, no splitting). It and the fuzzy default patched each
-  other from opposite sides, `*` covers what it was for, and nobody used it.
-- A theme's `[overrides]` section. A theme is its thirteen roles; a derivation that is
-  wrong for one theme is wrong for everyone and gets fixed in `derive()`. A file that
-  still has the section is told it is ignored.
-- `--pane-server-login`, a command-line flag that carried one fact to a pane - which
-  account got it into the terminal server - through argparse, `pane_command` and
-  `pane_main`, so the pane could print one sentence. The ticket already knows.
-- Dead code: `raw_mode_visible` (the pty self-test of the cut `--check`), `Credentials.held`,
-  three unused imports.
-- `council/PLAN.md`. It had rotted twice, most recently listing field tests for features
-  this release removed. What was genuinely open in it is in `council/KNOWLEDGE.md`.
-- The options the config review retired were still fields of `Config`, where they went on
-  looking like configuration. They are constants now, each in the module that uses it.
-  `console_login` was a template engine with one template.
-
-**Faster:** opening nine panes ran 51 tmux clients; it runs 10. Every pane is created in
-one command sequence, and the pane titles, the session options and the theme are one batch
-each. A tmux sequence stops at its first failure, so a failed batch is retried one command
-at a time - an old tmux that does not know an option still gets the others.
-
-**One place decides which login a pane uses.** It used to be worked out in six: two ask
-sequences, four callables handed to the handover, the handover's own routing, the ticket,
-the user each pane is told to ask for, and the message naming the panes TRuffle holds no
-password for. The field bugs this release fixed were two of those disagreeing.
-`credentials.pane_slot` answers it now and the rest ask. The handover takes one callable,
-and reads the login when a pane fetches it rather than when the ticket is issued - a login
-dropped in between used to be handed to the panes still starting.
-
-**No more frozen screen** while the panes take their logins: it redraws every second and
-says how many are left. It was one blocking call that could last the ticket lifetime.
-
-**The bundle refuses properly.** The installer asks before putting an older version over
-a newer one; with no terminal to ask on - a pipe, `cron`, `ssh server python3 ...` - that
-question used to raise `EOFError`, so a refusal that was exactly right read as a broken
-bundle. It now says so and exits non-zero, and `--list`, a refusal you chose and a
-successful install have exit codes you can act on. A target that exists as a FILE (typing
-`truffle` inside a TRuffle folder names the launcher script) is named as one instead of
-failing at the first file written. `tools/make-bundle.py` has tests now - it is how
-TRuffle reaches the jump host and it was the last part of it with none.
-
-**Names and seams.** `ui/switchlist.py` is `ui/devicelist.py` and `SwitchList` is
-`DeviceList` - D59 renamed everything a reader sees and left the identifiers, which meant
-translating at the file name. `^N` and `^E` (your own devices and groups, 130 lines of
-dialog flow) left `app.py` for `ui/own.py`. The settings window is a `Form` like every
-other window instead of doing its own column and height arithmetic.
 
 ### Known and deliberate
 

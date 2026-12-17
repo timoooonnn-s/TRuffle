@@ -33,6 +33,13 @@ def version_of(folder):
     return None
 
 
+def one_major_up(version):
+    """A version the bundle under test is certainly OLDER than.  Worked out from it, not
+    written down: "2.99.0" stopped being newer than the bundle the day VERSION became
+    3.0.0, and three tests here quietly started testing nothing."""
+    return "%d.0.0" % (int(version.split(".")[0]) + 1)
+
+
 def set_version(folder, value):
     path = os.path.join(folder, VERSION_FILE)
     with open(path, encoding="utf-8") as f:
@@ -135,25 +142,27 @@ class TestTheBundle(unittest.TestCase):
         answer the question.  That used to raise EOFError, so a refusal that was exactly
         right read as a broken bundle."""
         self.install()
-        set_version(self.target, "2.99.0")
+        newer = one_major_up(self.version)
+        set_version(self.target, newer)
         refused = self.run_bundle(self.target)
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("NOTHING CHANGED", refused.stderr)
         self.assertNotIn("Traceback", refused.stderr)
-        self.assertEqual(version_of(self.target), "2.99.0")
+        self.assertEqual(version_of(self.target), newer)
 
     def test_no_as_an_answer_leaves_the_newer_one_alone(self):
         self.install()
-        set_version(self.target, "2.99.0")
+        newer = one_major_up(self.version)
+        set_version(self.target, newer)
         said_no = self.run_bundle(self.target, answer="n\n")
         self.assertEqual(said_no.returncode, 0, said_no.stderr)       # a refusal you chose
         self.assertIn("Nothing changed", said_no.stdout)
-        self.assertEqual(version_of(self.target), "2.99.0")
+        self.assertEqual(version_of(self.target), newer)
 
     def test_yes_installs_the_older_one_over_it(self):
         """The warning is a warning, not a lock: the version in the folder can be wrong."""
         self.install()
-        set_version(self.target, "2.99.0")
+        set_version(self.target, one_major_up(self.version))
         said_yes = self.run_bundle(self.target, answer="y\n")
         self.assertEqual(said_yes.returncode, 0, said_yes.stderr)
         self.assertEqual(version_of(self.target), self.version)

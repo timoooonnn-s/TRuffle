@@ -31,7 +31,7 @@ name in messages and docstrings is prose - change it by hand, for tone.
 
 import os
 
-VERSION = "2.8.0"           # bump before building a bundle
+VERSION = "3.0.0"           # bump before building a bundle
 
 # -- the name, in one place ----------------------------------------------------
 NAME = "truffle"                        # the lower-case program name: files, dirs, prefixes
