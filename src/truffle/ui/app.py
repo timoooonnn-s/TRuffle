@@ -194,7 +194,13 @@ class App(object):
         elif key == "END":
             lst.move_to(len(lst.view) - 1)
         elif key in ("LEFT", "RIGHT"):
-            self.cmd = (self.cmd + (1 if key == "RIGHT" else -1)) % len(COMMANDS)
+            # Clamped, not wrapped.  The bar runs from the command you want most to the one
+            # that throws the window away, and the wrap put those two one keystroke apart:
+            # a single Left on the default selected `exit`.  The search box has no cursor
+            # to move, so Left is exactly what a hand reaches for after mistyping an
+            # address - and the next Enter, meant for the device, closed TRuffle instead
+            # (user, 2026-12-22).  Reaching `exit` is four deliberate presses now.
+            self.cmd = max(0, min(len(COMMANDS) - 1, self.cmd + (1 if key == "RIGHT" else -1)))
         elif key == "ENTER":
             return self.execute()
         elif key in ("TAB", "BTAB"):

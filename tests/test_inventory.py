@@ -6,6 +6,7 @@ import unittest
 
 from support import args, TempDir
 from truffle import config, inventory
+from truffle.ui import form
 
 
 class TestCsv(TempDir):
@@ -257,6 +258,113 @@ class TestTypedTarget(unittest.TestCase):
                      "a b", "-x.y", "sw..lab", "*.lab", "@10.1.2.3", "-o@10.1.2.3", "a@b@10.1.2.3",
                      "10.1.2.3.", "'10.1.2.3"):
             self.assertIsNone(t(text), text)
+
+
+class TestTypedProblem(unittest.TestCase):
+    """The sentence ^N shows when the search is not an address: it has to say what IS
+    wrong.  One sentence used to answer all of them - "this device is in the list
+    already" - and a hostname typed without its domain was refused as one that exists."""
+
+    def test_an_address_has_no_problem(self):
+        for text in (" 10.1.2.3 ", "sw-lab-17.example.net", "admin@10.1.2.3", "admin@sw1.lab"):
+            self.assertIsNone(inventory.typed_problem(text), text)
+
+    def test_every_search_that_is_not_an_address_is_explained(self):
+        """Whatever typed_target refuses, typed_problem names - and never by claiming the
+        device is in the list, which is what the bug report was about."""
+        for text in ("", "   ", "ber", "sw-1", "10.1.2", "10.1.2.300", "10.01.2.3", "1.2.3.4.5",
+                     "type:core", "a b", "-x.y", "sw..lab", "*.lab", "@10.1.2.3", "-o@10.1.2.3",
+                     "a@b@10.1.2.3", "10.1.2.3.", "'10.1.2.3", "admin@", "x" * 300):
+            problem = inventory.typed_problem(text)
+            self.assertTrue(problem, text)
+            self.assertNotIn("already", problem, text)
+            # It goes in a one-line message, next to what else that line says.
+            self.assertLessEqual(len(problem), 100, "%r: %r" % (text, problem))
+
+    def test_a_hostname_without_its_domain_is_told_what_would_work(self):
+        problem = inventory.typed_problem("newsw")
+        self.assertIn("newsw.example.com", problem)
+        self.assertIn("IP", problem)
+
+    def test_a_part_of_an_address_is_not_called_a_hostname(self):
+        self.assertIn("four parts", inventory.typed_problem("10.1.2"))
+
+    def test_the_absolute_form_of_a_name_is_told_about_its_dot(self):
+        self.assertIn("dot", inventory.typed_problem("sw1.lab.example."))
+
+    def test_the_user_in_front_of_the_at_is_named(self):
+        self.assertIn("-o", inventory.typed_problem("-o@10.1.2.3"))
+        self.assertIn("@", inventory.typed_problem("@10.1.2.3"))
+
+    def test_an_empty_search_says_what_to_type(self):
+        for text in ("", "   "):
+            self.assertIn("10.1.2.3", inventory.typed_problem(text))
+
+
+class TestNameAndAddressFillEachOther(unittest.TestCase):
+    """The two halves of a device you add by hand, each derived from the other, so the
+    entry comes out consistent without typing it twice."""
+
+    def test_the_name_a_hostname_suggests(self):
+        self.assertEqual(inventory.host_label("newsw.lab.example"), "newsw")
+        self.assertEqual(inventory.host_label("sw1.lab"), "sw1")
+
+    def test_an_address_suggests_no_name(self):
+        """10.1.2.3 is not a name - a device at one has to be named by hand."""
+        self.assertEqual(inventory.host_label("10.1.2.3"), "")
+        self.assertEqual(inventory.host_label(""), "")
+
+    def test_a_new_name_keeps_the_domain(self):
+        """The domain is the part the window cannot guess, so it is the part it keeps."""
+        self.assertEqual(inventory.host_for_name("newsw.lab.example", "core-01"),
+                         "core-01.lab.example")
+        self.assertEqual(inventory.host_for_name("a.b.c.d.example", "x"), "x.b.c.d.example")
+
+    def test_a_name_leaves_an_address_alone(self):
+        self.assertEqual(inventory.host_for_name("10.1.2.3", "core-01"), "10.1.2.3")
+
+    def test_nothing_to_work_from_changes_nothing(self):
+        self.assertEqual(inventory.host_for_name("sw.lab", ""), "sw.lab")
+        self.assertEqual(inventory.host_for_name("newsw", "core"), "newsw")   # no domain to keep
+        self.assertEqual(inventory.host_for_name("", "core"), "")
+
+    def test_what_comes_out_can_be_read_back(self):
+        """Whatever the pair derives has to pass the rule the saved file is read with, or
+        the row is dropped at the next start."""
+        for host in ("newsw.lab.example", "a-b.c-d.example", "10.1.2.3"):
+            for name in ("core-01", "sw_9", "x"):
+                out = inventory.host_for_name(host, name)
+                self.assertEqual(inventory.typed_target(out), (None, out), (host, name))
+
+
+class TestAddressProblem(unittest.TestCase):
+    """The save window's own refusal: the same rule as the search's, in a sentence short
+    enough for one error line."""
+
+    def test_an_address_that_can_be_saved_has_no_problem(self):
+        for address in ("10.1.2.3", "sw1.lab.example"):
+            self.assertIsNone(inventory.address_problem(address), address)
+
+    def test_whatever_cannot_be_read_back_is_refused_and_said_shortly(self):
+        """The window's error line is one line, cut with an ellipsis: a sentence longer
+        than it loses its ending, which is where these say what to do."""
+        room = 66 - 2 * form.LABEL_X - 2             # the window at its widest, less the dot
+        for address in ("", "   ", "newsw", "10.1.2", "sw..lab", "-x.y", "a b", "10.1.2.300"):
+            problem = inventory.address_problem(address)
+            self.assertTrue(problem, address)
+            self.assertLessEqual(len(problem), room, "%r: %r" % (address, problem))
+
+    def test_a_hostname_without_its_domain_is_told_so(self):
+        self.assertIn("needs its domain", inventory.address_problem("newsw"))
+
+    def test_an_empty_address_asks_for_one(self):
+        self.assertIn("enter an address", inventory.address_problem(""))
+
+    def test_it_agrees_with_the_rule_the_saved_file_is_read_with(self):
+        for address in ("10.1.2.3", "sw1.lab.example", "", "newsw", "10.1.2", "sw..lab",
+                        "-x.y", "a b", "10.1.2.300", "sw1.lab.example."):
+            readable = inventory.typed_target(address) == (None, address)
+            self.assertEqual(inventory.address_problem(address) is None, readable, address)
 
 
 if __name__ == "__main__":

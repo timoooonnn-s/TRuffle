@@ -5,10 +5,10 @@ Screen, reads keys until it is done and returns what was chosen - no TRuffle sta
 from ..config import valid_user
 from ..console import PORT_BASE, console_user, parse_console_lines
 from ..credentials import minutes_text
-from ..inventory import DEVICE_LOGINS, clean
+from ..inventory import DEVICE_LOGINS, address_problem, clean, host_for_name, host_label
 from ..state import CONSOLE_MODES, SERVER_MODES, valid_group_name
 from .draw import fit, put
-from .form import (Entry, Err, Form, Gap, LABEL_X, Note, Pick, Shown, WIDE_VALUE_X,
+from .form import (Entry, Err, Form, Gap, LABEL_X, Note, Pick, WIDE_VALUE_X,
                    row_text, settings_rows, wrapped)
 
 
@@ -37,6 +37,9 @@ SAVE_LOGIN_TEXT = {"radius": "your RADIUS login, like the devices in the list",
                    "manual": "ssh as the user below, you type the password"}
 SAVE_CONSOLE_TEXT = "terminal server - the console window asks"
 SAVE_NOTE = "Only for you - the device list stays as it is."
+# Under the Address field, so the pair that fills itself says so rather than looking like
+# the window changed its mind on its own.
+SAVE_ADDRESS_TEXT = "the name fills it in, and it fills the name"
 
 
 def server_login_text(server_mode, who, sep="·"):
@@ -122,14 +125,22 @@ def login_dialog(screen, user, local_for=None, error=None, server=None, local_se
 
 
 def save_dialog(screen, address, name, login, user, saved=False, error=None, is_console=lambda name: False):
-    """One of your own devices (D55, D56): its name and who logs in - your RADIUS login,
-    the devices' local account, or manual (ssh as `user`, you type the password).  Up /
-    Down / Tab move, Left / Right change the login, typing on it edits the name.  saved:
-    it is in your list already, ^D forgets it.  A name is_console() calls a terminal
-    server has no login line - the console window asks who logs in there.  Returns
-    (name, login, user or None), "forget", or None on ESC."""
+    """One of your own devices (D55, D56): its address, its name and who logs in - your
+    RADIUS login, the devices' local account, or manual (ssh as `user`, you type the
+    password).  Up / Down / Tab move, Left / Right change the login, typing on it edits the
+    name.  saved: it is in your list already, ^D forgets it.  A name is_console() calls a
+    terminal server has no login line - the console window asks who logs in there.
+
+    The address and the name fill each other, so a device added by hand comes out as one
+    consistent entry instead of two halves typed twice: the name takes the address's first
+    label, the address takes the name in place of its own first label, and each stops
+    following the other the moment you type in it yourself.  The domain is never guessed -
+    it is the one part of an address the window has no way to know.
+
+    Returns (address, name, login, user or None), "forget", or None on ESC."""
     li = DEVICE_LOGINS.index(login) if login in DEVICE_LOGINS else 0
-    entry = {"name": name, "user": user or ""}
+    entry = {"address": address, "name": name, "user": user or ""}
+    typed = set()                              # the fields you filled in yourself
     field = None                               # set to the Name row once the rows exist
     form = Form(screen, "Device" if saved else "Save device", "your own list")
     while True:
@@ -137,10 +148,11 @@ def save_dialog(screen, address, name, login, user, saved=False, error=None, is_
         login = "radius" if console else DEVICE_LOGINS[li]
         manual = login == "manual"
         name_row = Entry("Name", entry["name"])
+        address_row = Entry("Address", entry["address"], hint=SAVE_ADDRESS_TEXT)
         login_row = Pick("Login", login, focus=not console,
                          hint=SAVE_CONSOLE_TEXT if console else SAVE_LOGIN_TEXT[login])
         user_row = Entry("User", entry["user"]) if manual else None
-        rows = [Shown("Address", address), Gap(), name_row, Gap(), login_row]
+        rows = [address_row, Gap(), name_row, Gap(), login_row]
         rows += ([Gap(), user_row] if user_row else []) + [Err(error), Gap(), Note(SAVE_NOTE)]
         # rows.index, not a literal 1: the index of the Name row is a fact about the list
         # built three lines up, and a row added above it would have moved the focus to the
@@ -161,20 +173,34 @@ def save_dialog(screen, address, name, login, user, saved=False, error=None, is_
         elif key in ("TAB", "BTAB", "UP", "DOWN"):
             field = form.move(key, rows, field)
         elif key == "ENTER":
-            if not clean(entry["name"]):
+            # Top to bottom, the order the window reads in.  The address is a field now, so
+            # it is checked by the rule the saved file is read back with - an address that
+            # does not pass it would be dropped, silently, at the next start.
+            problem = address_problem(entry["address"])
+            if problem:
+                error, field = problem, rows.index(address_row)
+            elif not clean(entry["name"]):
                 error, field = "Please enter a name.", rows.index(name_row)
             elif manual and not valid_user(entry["user"]):
                 error, field = "Please enter the user ssh logs in as.", rows.index(user_row)
             else:
-                return clean(entry["name"]), login, entry["user"] if manual else None
+                return (clean(entry["address"]), clean(entry["name"]), login,
+                        entry["user"] if manual else None)
         else:
             # typing on the login row goes to the name, like on the console window's (D54)
-            on_user = rows[field] is user_row
-            which = "user" if on_user else "name"
-            edited = edit_field(entry[which], key, limit=64)
+            on_address, on_user = rows[field] is address_row, rows[field] is user_row
+            which = "address" if on_address else "user" if on_user else "name"
+            edited = edit_field(entry[which], key, limit=253 if on_address else 64)
             if edited is not None:
-                field = field if on_user else rows.index(name_row)
+                field = field if on_address or on_user else rows.index(name_row)
                 entry[which], error = edited, None
+                typed.add(which)
+                # Each fills the other until you have typed in that one too: whichever you
+                # are working in leads, and nothing you entered by hand is overwritten.
+                if which == "name" and "address" not in typed:
+                    entry["address"] = host_for_name(entry["address"], clean(entry["name"]))
+                elif which == "address" and "name" not in typed:
+                    entry["name"] = host_label(clean(entry["address"]))
 
 
 def console_dialog(screen, servers, mode, user, local_user, others=0, server_mode="radius",

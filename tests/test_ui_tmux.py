@@ -171,6 +171,15 @@ class TmuxHarness(unittest.TestCase):
         tmux("send-keys", "-t", SESSION, *(["-l"] if literal else []), *keys)
         time.sleep(0.3)
 
+    def quit_truffle(self):
+        """Pick `exit` on the command bar and run it.
+
+        Four Rights, not one Left: the bar used to wrap, so `exit` sat one keystroke left
+        of the default `ssh`, and these tests quit by that shortcut - which is how it went
+        unnoticed that a stray Left armed the quit for everyone else.  The bar clamps now,
+        so this walks to the end the way a user would."""
+        self.keys(*(["Right"] * 4), "Enter")
+
     def wait_for(self, text, timeout=8):
         """Wait until the TRuffle screen shows text.  The last look is the one the failure
         prints: a redraw that landed just past the deadline used to fail the test and then
@@ -204,7 +213,7 @@ class UiSmokeTest(TmuxHarness):
         self.keys("exit", literal=True)
         self.keys("Enter")
         self.wait_for("Disconnected from fake-good")
-        self.keys("Left", "Enter")               # "exit" is left of "ssh" (the bar wraps)
+        self.quit_truffle()
         self.wait_for("credentials forgotten")
 
     def test_an_address_not_in_the_list_connect_save_forget(self):
@@ -413,7 +422,7 @@ class UiSmokeTest(TmuxHarness):
         self.assertIn(os.path.join(self.tmp, ".local", "state", "truffle", "logs") + os.sep, self.screen())
         self.keys("Escape")
         self.keys("Escape")
-        self.keys("Left", "Enter")
+        self.quit_truffle()
         self.wait_for("Log files written while TRuffle was open")
         self.assertIn("_ab-12-ts1-01_line_1.log", self.screen().replace("\n", ""))   # the shell wraps it
 

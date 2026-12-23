@@ -13,6 +13,7 @@ CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 IPV4_LIKE = re.compile(r"^[0-9.]+$")
 HOST_RE = re.compile(r"^[A-Za-z0-9_.:%-]+$")
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$")     # at least one dot
+LABEL_RE = re.compile(r"^[A-Za-z0-9_-]+$")                          # one label: the same, dotless
 # Where a search word may be split (see search.anchored_positions).
 BOUNDARY = " -_./:@"
 
@@ -66,6 +67,89 @@ def typed_target(text):
         ok = (len(host) <= 253 and HOSTNAME_RE.match(host) is not None and not host.startswith("-")
               and any(c.isalpha() for c in host))
     return (user or None, host) if ok else None
+
+
+def host_label(host):
+    """The first label of a hostname - what a device is usually called.  Empty for an
+    address: 10.1.2.3 is not a name, and a device at one has to be named by hand."""
+    host = host or ""
+    return "" if IPV4_LIKE.match(host) else host.split(".")[0]
+
+
+def host_for_name(host, name):
+    """`host` with its first label replaced by `name`: the address that goes with the name
+    just typed, so the pair stays consistent without typing it twice.
+
+    Only the label - the domain is kept, because that is the part the window cannot guess.
+    An address is left alone: a device renamed to core-01 is still at 10.1.2.3."""
+    rest = (host or "").split(".")[1:]
+    if not name or not rest or IPV4_LIKE.match(host or ""):
+        return host
+    return ".".join([name] + rest)
+
+
+def address_problem(address):
+    """Why this cannot be a device's address, short enough for a window's one error line -
+    or None.  The search's answer to the same question is `typed_problem`, and it is
+    longer on purpose: in a window you are entering an address, not searching, so "on its
+    own is a search" would be about something you are not doing."""
+    address = (address or "").strip()
+    if not address:
+        return "Please enter an address."
+    if typed_target(address) == (None, address):
+        return None
+    if LABEL_RE.match(address):
+        return "%s needs its domain, or the device's IP" % address
+    if IPV4_LIKE.match(address) and len(address.split(".")) != 4:
+        return "%s is not a whole IPv4 address" % address
+    return "%s cannot be used as an address" % address
+
+
+def typed_problem(text):
+    """Why the search is not one address to connect to or save, in words for the screen -
+    or None when `typed_target` does read it as one.
+
+    The rule and the sentence that explains it belong together.  ^N answered every one of
+    these with "this device is in the list already", which is not what is wrong with any of
+    them and, with no device selected at all, not even true - a hostname typed without its
+    domain was refused as a device that exists (user, 2026-12-22)."""
+    text = text.strip()
+    if typed_target(text) is not None:
+        return None
+    if not text:
+        return "^N saves an address you type in the search: 10.1.2.3, sw1.lab.example, admin@10.1.2.3"
+    if any(c.isspace() for c in text):
+        return "'%s' is a search of several words, not one address to save" % text
+    user, at, host = text.rpartition("@")
+    if at and not user:
+        return "Nothing in front of the @ - the form is user@host, like admin@10.1.2.3"
+    if at and not valid_user(user):
+        return "'%s' is not a user ssh can log in as - the form is user@host, like admin@10.1.2.3" % user
+    if not host:
+        return "Nothing after the @ - the form is user@host, like admin@10.1.2.3"
+    if host.startswith("-"):
+        return "'%s' starts with '-', which ssh would read as an option of its own" % host
+    if not valid_host(host):
+        return ("That address is too long for a hostname - 253 characters at most" if len(host) > 253
+                else "'%s' has characters a hostname or an address cannot have" % host)
+    if host.endswith(".") and typed_target(text.rstrip(".")) is not None:
+        # The absolute form of a name (sw1.lab.example.) is a real thing to type, and the
+        # only thing wrong with it here is the dot.
+        return "'%s' ends with a dot - leave it off" % host
+    if IPV4_LIKE.match(host):
+        if len(host.split(".")) != 4:
+            return "'%s' is part of an IPv4 address - all four parts, like 10.1.2.3" % host
+        # address_issue words the rest (a part over 255, leading zeros).  Its sentences are
+        # written to follow a device name, so the dash it puts in front of them goes.
+        return (address_issue(host) or "").lstrip("- ") or "'%s' is not a valid IPv4 address" % host
+    if LABEL_RE.match(host):
+        # The one the bug report was about: a hostname on its own stays a search (D55), so
+        # ^N has nothing to save - say what WOULD work instead of claiming it exists.
+        return ("'%s' on its own is a search - save it with its domain (%s.example.com) or by its IP"
+                % (host, host))
+    if not any(c.isalpha() for c in host):
+        return "'%s' is neither a hostname nor a whole IPv4 address" % host
+    return "'%s' is not a hostname TRuffle can use" % host
 
 
 class Device(object):

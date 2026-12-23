@@ -17,6 +17,8 @@ from truffle.ui import dialogs, form
 ESC = ["\x1b", "__NOINPUT__"]
 ENTER = ["\r"]
 TAB = ["\t"]
+BTAB = ["\x1b", "[", "Z"]
+CTRL_U = "\x15"
 
 
 def typing(text):
@@ -98,20 +100,20 @@ class TestSaveDialog(DialogTest):
         return dialogs.save_dialog(self.screen(keys), kw.pop("address"), kw.pop("name"),
                                    kw.pop("login"), kw.pop("user"), **kw)
 
-    def test_a_name_and_a_login_come_back(self):
-        self.assertEqual(self.save(ENTER), ("sw9", "radius", None))
+    def test_an_address_a_name_and_a_login_come_back(self):
+        self.assertEqual(self.save(ENTER), ("10.0.0.9", "sw9", "radius", None))
 
     def test_escape_gives_nothing_back(self):
         self.assertIsNone(self.save(ESC))
 
     def test_the_login_is_changed_with_the_arrows(self):
         # curses hands arrow keys over as key CODES, not characters.
-        self.assertEqual(self.save(TAB + [curses.KEY_RIGHT] + ENTER, login="radius")[1],
+        self.assertEqual(self.save(TAB + [curses.KEY_RIGHT] + ENTER, login="radius")[2],
                          "local")                      # radius -> the next login along
 
     def test_a_name_is_required(self):
         keys = ENTER + typing("x") + ENTER
-        self.assertEqual(self.save(keys, name="")[0], "x")
+        self.assertEqual(self.save(keys, name="")[1], "x")
 
     def test_forget_only_when_it_is_already_saved(self):
         self.assertEqual(self.save(["\x04"], saved=True), "forget")
@@ -122,9 +124,50 @@ class TestSaveDialog(DialogTest):
         self.save(ENTER, name="ab-12-ts1-01", is_console=lambda n: True)
         self.assertIn("terminal server", self.scr.text())
 
-    def test_the_address_is_shown_and_cannot_be_typed_over(self):
-        self.save(typing("zzz") + ENTER)
-        self.assertIn("10.0.0.9", self.scr.text())
+    def test_the_address_is_a_field_of_its_own(self):
+        """It used to be shown and nothing else, so fixing a typo in the domain meant ESC,
+        fix the search, ^N again.  The window starts on the Name, so getting to it is one
+        Shift-Tab back."""
+        got = self.save(BTAB + typing(".lab") + ENTER, address="sw9.lab")
+        self.assertEqual(got[0], "sw9.lab.lab")
+
+    # -- the address and the name fill each other (a clean entry, typed once) ----------
+
+    def test_typing_a_name_moves_the_address_with_it(self):
+        """The domain is kept - it is the part the window cannot guess - and only the
+        label changes."""
+        got = self.save([CTRL_U] + typing("core-01") + ENTER, address="newsw.lab.example", name="newsw")
+        self.assertEqual(got[:2], ("core-01.lab.example", "core-01"))
+
+    def test_a_name_never_overwrites_an_address_that_is_an_ip(self):
+        """A device renamed to core-01 is still at 10.0.0.9."""
+        got = self.save([CTRL_U] + typing("core-01") + ENTER, address="10.0.0.9", name="")
+        self.assertEqual(got[:2], ("10.0.0.9", "core-01"))
+
+    def test_typing_an_address_moves_the_name_with_it(self):
+        got = self.save(BTAB + [CTRL_U] + typing("core-01.lab.example") + ENTER,
+                        address="newsw.lab.example", name="newsw")
+        self.assertEqual(got[:2], ("core-01.lab.example", "core-01"))
+
+    def test_a_field_you_typed_in_yourself_is_left_alone(self):
+        """Name by hand, then the address by hand: the name must not snap back to the
+        address's first label and quietly undo what was typed."""
+        keys = ([CTRL_U] + typing("my-core") + BTAB + [CTRL_U]
+                + typing("sw5.lab.example") + ENTER)
+        got = self.save(keys, address="newsw.lab.example", name="newsw")
+        self.assertEqual(got[:2], ("sw5.lab.example", "my-core"))
+
+    def test_an_address_that_could_not_be_read_back_is_refused_on_the_window(self):
+        """It has to pass the rule the saved file is read with, or the row is dropped at
+        the next start with nothing said."""
+        got = self.save(BTAB + [CTRL_U] + typing("newsw") + ENTER + ESC, address="newsw.lab.example")
+        self.assertIsNone(got)
+        self.assertIn("needs its domain", self.scr.text())
+
+    def test_an_emptied_address_is_refused_on_the_window(self):
+        got = self.save(BTAB + [CTRL_U] + ENTER + ESC)
+        self.assertIsNone(got)
+        self.assertIn("enter an address", self.scr.text())
 
 
 class TestConsoleDialog(DialogTest):

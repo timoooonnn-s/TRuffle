@@ -276,6 +276,7 @@ class TestLoginWindowText(unittest.TestCase):
         users = ["admin", "lab-local"] + (["a-long-local-account-name"] if long_names else [])
         for text in list(dialogs.SAVE_LOGIN_TEXT.values()) + [dialogs.SAVE_CONSOLE_TEXT]:
             yield text, 66 - 18                           # window 66 wide, hint at column 15
+        yield dialogs.SAVE_ADDRESS_TEXT, 66 - 18       # a row's hint, at column 15 like the rest
         yield dialogs.SAVE_NOTE, 66 - 6
         for server_mode in ("radius", "local"):
             for who in [""] + ["%s:7012" % u for u in users]:
@@ -978,6 +979,134 @@ class TestTypedAndSavedDevices(TempDir):
             self.assertEqual(panes.take_ended(), [])
         finally:
             tmux.truffle_sessions, tmux.tmux_try = originals
+
+
+class TestCommandBar(TempDir):
+    """The bar the arrow keys move, and what Enter then runs.
+
+    `exit` throws the window away - the held login with it - and the bar used to wrap, so
+    one Left on the default selected it. The search box has no cursor to move, which makes
+    Left the key a hand reaches for after mistyping an address; the Enter meant for the
+    device closed TRuffle instead (user, 2026-12-22)."""
+
+    def config(self):
+        csv = self.write("d.csv", "Name;IP\nab-01-s01;10.100.200.1\nab-02-s02;10.100.200.2\n")
+        conf = self.write("c.conf", "[truffle]\ndata = %s\nstate_dir = %s\ncolumns = Name, IP\n"
+                                    % (csv, os.path.join(self.tmp, "state")))
+        return config.load_config(args(config=conf))
+
+    def after(self, keys):
+        """The command selected after `keys`, and whether the app is still running."""
+        with support.fake_app(self.config(), 24, 100) as (app, _):
+            alive = all(app.handle(key) is not False for key in keys)
+            return pages.COMMANDS[app.cmd], alive
+
+    def test_left_on_the_default_does_not_arm_exit(self):
+        self.assertEqual(self.after(["LEFT"]), ("ssh", True))
+        self.assertEqual(self.after(["LEFT", "LEFT", "LEFT"]), ("ssh", True))
+
+    def test_the_whole_sequence_that_closed_truffle_no_longer_does(self):
+        """Type an address, Left (the typo reflex), then Enter: the device, not the exit."""
+        keys = list("10.1.2.3") + ["LEFT"]
+        command, alive = self.after(keys)
+        self.assertEqual(command, "ssh")
+        self.assertTrue(alive)
+
+    def test_right_still_reaches_every_command_and_stops_at_the_end(self):
+        for n, expected in enumerate(pages.COMMANDS):
+            self.assertEqual(self.after(["RIGHT"] * n)[0], expected, n)
+        self.assertEqual(self.after(["RIGHT"] * 20)[0], "exit")      # clamped, not wrapped round
+
+    def test_exit_still_exits_when_it_is_the_one_you_picked(self):
+        with support.fake_app(self.config(), 24, 100) as (app, _):
+            for _ in range(len(pages.COMMANDS) - 1):
+                app.handle("RIGHT")
+            self.assertEqual(pages.COMMANDS[app.cmd], "exit")
+            self.assertIs(app.handle("ENTER"), False)
+
+
+class TestSaveDevice(TempDir):
+    """^N, the whole flow: what it refuses and what it says while refusing.
+
+    Every sentence here was reported by a user.  ^N answered three different situations
+    with one message - "this device is in the list already" - so a hostname typed without
+    its domain came back as a device that exists, and a device of that name does not
+    (2026-12-22)."""
+
+    def config(self):
+        lines = ["ab-%02d-s%02d;10.100.200.%d;site-ab;core" % (i, i, i) for i in range(1, 6)]
+        csv = self.write("d.csv", "Name;IP;site;type\n" + "\n".join(lines) + "\n")
+        conf = self.write("c.conf", "[truffle]\ndata = %s\nstate_dir = %s\n"
+                                    "columns = Name, IP, site, type\n"
+                                    % (csv, os.path.join(self.tmp, "state")))
+        return config.load_config(args(config=conf))
+
+    def press(self, query, keys=(), height=30, width=110):
+        """^N on `query`, then `keys` into whatever window opens.  Returns (app, message)."""
+        cfg = self.config()
+        with support.fake_app(cfg, height, width, list(keys) + ["\x1b", "__NOINPUT__"]) as (app, _):
+            app.list.set_query(query)
+            app.own.device()
+            return app, app.screen.msg or ""
+
+    # -- what it refuses, and why -------------------------------------------------
+
+    def test_a_hostname_without_its_domain_is_not_called_a_device_that_exists(self):
+        """The bug report: "I wanted to add a device by hostname. It failed. Said the
+        device's hostname already exists. It doesn't." - nothing is selected at all here,
+        so there was no device and nothing in the list to be in."""
+        _, msg = self.press("newsw")
+        self.assertNotIn("already", msg)
+        self.assertIn("newsw.example.com", msg)       # what would work instead
+
+    def test_part_of_an_address_is_not_called_a_device_that_exists(self):
+        _, msg = self.press("10.100.200")
+        self.assertNotIn("already", msg)
+
+    def test_a_row_of_the_list_says_it_is_a_row_of_the_list(self):
+        """^N on a device of the shared list: that one it cannot change, and it says so
+        by name rather than talking about the search."""
+        _, msg = self.press("ab-01")
+        self.assertIn("ab-01-s01", msg)
+        self.assertIn("device list", msg)
+
+    def test_an_address_the_list_already_has_names_the_device_that_has_it(self):
+        _, msg = self.press("10.100.200.3")
+        self.assertIn("already", msg)
+        self.assertIn("ab-03-s03", msg)
+
+    def test_no_search_at_all_says_what_to_type(self):
+        _, msg = self.press("")
+        self.assertIn("10.1.2.3", msg)
+
+    # -- what it saves ------------------------------------------------------------
+
+    def test_a_hostname_is_saved_under_its_first_label(self):
+        app, msg = self.press("newsw.lab.example", ["\r"])
+        saved = [d for d in app.list.loaded if d.origin == "saved"]
+        self.assertEqual([(d.name, d.host) for d in saved], [("newsw", "newsw.lab.example")])
+        self.assertIn("Saved newsw", msg)
+
+    def test_a_first_label_another_device_owns_is_not_suggested(self):
+        """TRuffle picks the name itself, so it must not pick one it will then refuse:
+        the whole hostname is offered instead, and Enter saves it."""
+        app, msg = self.press("ab-01-s01.lab.example", ["\r"])
+        saved = [d for d in app.list.loaded if d.origin == "saved"]
+        self.assertEqual([(d.name, d.host) for d in saved],
+                         [("ab-01-s01.lab.example", "ab-01-s01.lab.example")])
+
+    def test_a_name_another_device_has_is_refused_as_a_name(self):
+        """Typed over the suggestion: the window says which field is wrong, and that the
+        device it clashes with is in the list - not that the address cannot be saved."""
+        cfg = self.config()
+        keys = ["\x15"] + list("ab-02-s02") + ["\r", "\x1b", "__NOINPUT__"]   # ^U clears the suggestion
+        with support.fake_app(cfg, 30, 110, keys) as (app, scr):
+            app.list.set_query("newsw.lab.example")
+            app.own.device()
+            shown = scr.text()
+        self.assertIn("another device's name", shown)
+        self.assertIn("in the list", shown)
+        self.assertEqual([d for d in app.list.loaded if d.origin == "saved"], [])
 
 
 if __name__ == "__main__":

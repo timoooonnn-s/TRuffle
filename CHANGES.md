@@ -3,6 +3,41 @@
 What changed, and why. Newest first. The reasoning behind the bigger calls lives in
 `council/DECISIONS.md`; this file is the short version.
 
+## Unreleased
+
+**^N says what is actually wrong.** Three different situations shared one sentence -
+"this device is in the list already" - and one of them had no device in it at all: a
+hostname typed without its domain (`newsw`) stays a search by design (D55), so ^N had
+nothing to save and refused it as a device that already exists. It doesn't. The three are
+now three: `inventory.typed_problem` words why a search is not an address (no domain,
+part of an address, a bad `user@`, a trailing dot, characters a hostname cannot have), a
+row of the shared list says it is one, by name, and an address the list already has names
+the device that has it.
+
+**The save window fills itself in.** A device added by hand is a pair - an address and a
+name - and it used to be two halves typed twice, with the address shown but not editable.
+Both are fields now, and each fills the other: the name takes the address's first label,
+the address takes the name in place of its own. The domain is kept, never guessed, because
+it is the one part of an address the window has no way to know - so `newsw.lab.example`
+renamed to `core-01` becomes `core-01.lab.example`, and a device at `10.1.2.3` renamed to
+anything is still at `10.1.2.3`. Each field stops following the other the moment you type
+in it yourself, so nothing you entered by hand is overwritten. An address typed by hand is
+checked against the rule the `saved` file is read back with, in `inventory.address_problem`
+- without it a row that does not pass would be dropped at the next start with nothing said.
+
+**The command bar no longer wraps.** `ssh` is at one end and `exit` at the other, and
+`(0 - 1) % 5 == 4` put them one keystroke apart: a single Left on the default selected
+`exit`. The search box has no cursor to move, so Left is exactly the key a hand reaches
+for after mistyping an address - and the next Enter, meant for the device just saved,
+closed TRuffle and forgot the login. Left and Right clamp at the ends now; `exit` is four
+deliberate presses from the default.
+
+The save window had the same confusion one step later: for a hostname TRuffle suggests
+its first label as the name, then refused its own suggestion when some other device was
+called that - "sw1 is taken already", over a device you never named. It offers the whole
+hostname instead, and if a name really does clash the window says it is the *name* that
+belongs to another device, not the address.
+
 ## 3.0.0 — the feature review
 
 A second pass over the merged release, from the question "what would you take out if the
